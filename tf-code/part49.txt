@@ -1,0 +1,444 @@
+﻿n,n=n[s[o]]}return r[s[s.length-1]]=i,!0}return!1}},1183:(t,e,i)=>{t.exports={Clone:i(41786),DeepCopy:i(62644),Extend:i(79291),GetAdvancedValue:i(23568),GetFastValue:i(95540),GetMinMaxValue:i(82840),GetValue:i(35154),HasAll:i(69036),HasAny:i(1985),HasValue:i(97022),IsPlainObject:i(41212),Merge:i(46975),MergeRight:i(269),Pick:i(18254),SetValue:i(61622)}},27902:t=>{t.exports=function(t,e){return t.replace(/%([0-9]+)/g,(function(t,i){return e[Number(i)-1]}))}},41836:t=>{t.exports=function(t,e,i,s){void 0===e&&(e=0),void 0===i&&(i=" "),void 0===s&&(s=3);var n=0;if(e+1>=(t=t.toString()).length)switch(s){case 1:t=new Array(e+1-t.length).join(i)+t;break;case 3:var r=Math.ceil((n=e-t.length)/2);t=new Array(n-r+1).join(i)+t+new Array(r+1).join(i);break;default:t+=new Array(e+1-t.length).join(i)}return t}},33628:t=>{t.exports=function(t,e){return 0===e?t.slice(1):t.slice(0,e)+t.slice(e+1)}},27671:t=>{t.exports=function(t){return t.split("").reverse().join("")}},45650:t=>{t.exports=function(){return"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,(function(t){var e=16*Math.random()|0;return("x"===t?e:3&e|8).toString(16)}))}},35355:t=>{t.exports=function(t){return t&&t[0].toUpperCase()+t.slice(1)}},31749:(t,e,i)=>{t.exports={Format:i(27902),Pad:i(41836),RemoveAt:i(33628),Reverse:i(27671),UppercaseFirst:i(35355),UUID:i(45650)}}},e={};function i(s){var n=e[s];if(void 0!==n)return n.exports;var r=e[s]={exports:{}};return t[s](r,r.exports,i),r.exports}return i.g=function(){if("object"==typeof globalThis)return globalThis;try{return this||new Function("return this")()}catch(t){if("object"==typeof window)return window}}(),i(85454)})()));</script>
+<script>
+// 'The Shuttle' frames, 48x32 each
+const SHEET = 'DATA_URI_REMOVED';
+const ANIMS = {
+  idle: [0, 4, 160, true], run: [4, 6, 80, true], jump: [10, 4, 80, false],
+  fall: [14, 4, 100, true], land: [18, 3, 50, false], attack: [21, 5, 40, false],
+  dash: [26, 4, 50, true], hurt: [30, 3, 80, false],
+  block: [34, 3, 60, false], wall: [38, 2, 120, true]
+};
+const WALL_SLIDE = 45, WALL_JUMP_X = 130, WALL_JUMP_LOCK = 160, WALL_GRACE = 100;
+const FLOOR = 'DATA_URI_REMOVED';
+const BG = 'DATA_URI_REMOVED';
+const PROPS = 'DATA_URI_REMOVED';
+// x, y, w, h inside PROPS
+const PARTS = {"flame":[0,0,14,15],"bowl":[15,0,14,19],"p1":[30,0,64,39],"p2":[95,0,64,33],"p3":[160,0,64,30],"p4":[225,0,64,59],"stall":[290,0,48,41],"ruin":[339,0,55,54],"window":[395,0,56,58],"column":[452,0,29,40],"gargoyle":[482,0,20,34],"arch":[503,0,45,52],"chain":[549,0,5,71],"cliffL":[555,0,26,74],"cliffR":[582,0,26,85]};
+const PLATFORMS = 40, FLOORS = 12, TIER_Y = [165, 130, 96]; // platform tops, 35px apart (jump is 50px)
+const FOES = 'DATA_URI_REMOVED';
+const FX = 'DATA_URI_REMOVED';
+// frames in FOES: [first, count]
+const SKEL_WALK = [1, 5], SKEL_LUNGE = 6, SKEL_DIE = 9, WEAVER_IDLE = [14, 4], WEAVER_FIRE = 18,
+  WEAVER_AIM = 19, WEAVER_DIE = 21, NEEDLE = 25;
+// Foldmaster art: 144x80 frames (spawn 0-3, idle 4-7, cast 8-12, teleport 13-17, sweep 18-21, death 22-26)
+const BOSS = 'DATA_URI_REMOVED';
+const ORB = 'DATA_URI_REMOVED';
+const SPOOL = 'DATA_URI_REMOVED';
+const BEAM = 'DATA_URI_REMOVED';
+const FACE = 'DATA_URI_REMOVED';
+const OPTIONS_KEY = 'threadfall-options';
+const SPEED = 110, JUMP = 300, JUMP_CUT = 80, COYOTE = 100, BUFFER = 100;
+// 3-hit combo. time/cooldown/move in ms; box = [near edge, centre y, width, height]
+const ATTACKS = [
+  { time: 110, cooldown: 180, power: 1,   knock: 60,  step: 0,   move: 0,   frame: 21, frames: 2,
+    box: [6, 0, 24, 20],  sx: 1,    sy: 0.7,  angle: 0 },
+  { time: 130, cooldown: 220, power: 1.2, knock: 90,  step: 90,  move: 90,  frame: 23, frames: 2,
+    box: [4, -10, 26, 36], sx: 1,   sy: 1.1,  angle: -40 },
+  { time: 160, cooldown: 360, power: 2,   knock: 230, step: 150, move: 80,  frame: 25, frames: 1,
+    box: [6, 2, 38, 16],  sx: 1.45, sy: 0.45, angle: 0 }
+];
+const LUNGE_SPEED = 170, LUNGE_TIME = 170, NEEDLE_SPEED = 120;
+// World 1 enemy stats
+const BOSS_Y = 168, ORB_SPEED = 65, ORB_TURN = 1.6, COLLAPSE = 1000, LOOP_HP = 0.25;
+// Foldmaster attack choices by situation (rain replaces nothing: it punishes camping)
+const PICKS = { high: ['rain', 'orbs'], near: ['blink', 'sweep', 'orbs'], far: ['orbs', 'sweep', 'blink', 'rain'] };
+const COUNTER_DAMAGE = 70, SLAM_RANGE = 52, RAIN_SPEED = 150;
+// Run-only door buffs: values are [normal door, elite door]
+const ELITE_CHANCE = 0.35, HEAL_ROOM_RESTORE = 0.5;
+const BUFFS = [
+  { id: 'speed',  name: 'SWIFT STEP',  value: [8, 18],  text: v => 'Move speed\n+' + v + '%' },
+  { id: 'damage', name: 'SHARP EDGE',  value: [3, 7],   text: v => 'Melee damage\n+' + v },
+  { id: 'hp',     name: 'STURDY WEAVE', value: [15, 35], text: v => 'Max HP\n+' + v },
+  { id: 'jump',   name: 'HIGH LEAP',   value: [6, 12],  text: v => 'Jump power\n+' + v + '%' },
+  { id: 'dash',   name: 'QUICK FOLD',  value: [15, 30], text: v => 'Dash cooldown\n-' + v + '%' },
+  { id: 'cool',   name: 'DEEP FOCUS',  value: [12, 25], text: v => 'Power cooldowns\n-' + v + '%' },
+  { id: 'thread', name: 'SPINNER',     value: [1, 3],   text: v => 'Threads per kill\n+' + v },
+  { id: 'leech',  name: 'MENDING',     value: [2, 5],   text: v => 'HP per kill\n+' + v }
+];
+const noMods = () => ({ speed: 1, jump: 1, dash: 1, cool: 1, thread: 0, leech: 0 });
+const FOE = {
+  boss: { hp: 650, damage: 20, color: 0xffffff },
+  skel:     { hp: 45, damage: 10, color: 0xffffff },
+  weaver:   { hp: 30, damage: 10, color: 0xffffff },
+  gargoyle: { hp: 25, damage: 12, color: 0xffffff }
+};
+const AGGRO = 120, MELEE = 25, WINDUP = 250, SLIDE_SPEED = 190;
+const MAX_PROJECTILES = 20, MAX_PARTICLES = 48;
+// ---- World 1 rooms: 36 x 14 tiles of 16px. Row 12 is the floor (top edge y = 200) ----
+const TILE = 16, COLS = 36, ROWS = 14, ROOM_W = COLS * TILE, TOP = 8, BLOCKS = 32, SPIKES = 8;
+// '#' solid floor  '=' jump-through ledge  '^' spikes  S skeleton  W acolyte  G gargoyle  E sentinel
+// every ledge gets one extra tile on each side
+const widen = row => row.replace(/ (?==)/g, '+').replace(/= /g, '=+').replace(/\+/g, '=');
+const room = rows => Array.from({ length: ROWS }, (_, r) => [...widen((rows[r] || '').padEnd(COLS))]);
+// combat rooms are two halves side by side (72 tiles = 1152px)
+const pair = list => list.map((a, i) => a.map((row, r) => row.concat(list[(i + 1) % list.length][r])));
+const FLAT = '#'.repeat(COLS);
+const STAGES = ['The Broken Ramparts', 'The Hanging Crypts', "The Foldmaster's Spire"];
+const TEMPLATES = {
+  ramparts: [
+    room({ 3: '                  G          G',      8: '              =====',
+      10: '       ====          ====',              11: '           S         S        S', 12: FLAT }),
+    room({ 3: '          G                 G',       6: '                 ====',
+      8: '           ===          ===',             10: '     ===                     ====',
+      11: '              S    S       S',           12: FLAT }),
+    room({ 3: '             G       G       G',      8: '        ====                ====',
+      10: '   ===          ======   ===',           11: '         S        S          S   S', 12: FLAT })
+  ],
+  crypts: [
+    room({ 3: '                G            G',      8: '                ====          ====',
+      10: '            ==            ==',           11: '       W            S     W    S',
+      12: '##########      ########      ######',    13: '          ^^^^^^        ^^^^^^' }),
+    room({ 3: '           G                  G',     6: '                    ====',
+      8: '              ====',                      10: '          ==              ==',
+      11: '     S           W   S           S',
+      12: '########      ##########      ######',    13: '        ^^^^^^          ^^^^^^' }),
+    room({ 3: '      G              G        G',     8: '             ====         ====',
+      10: '        ===          ===',               11: '    S         W   S         S   W',
+      12: '#######     ########     ###########',    13: '       ^^^^^        ^^^^^' })
+  ],
+  ante: room({ 6: '      ====                ====', 12: FLAT }),
+  arena: room({ 10: '    =====                  =====', 11: '                  E', 12: FLAT })
+};
+TEMPLATES.ramparts = pair(TEMPLATES.ramparts);
+TEMPLATES.crypts = pair(TEMPLATES.crypts);
+const SHOP = [
+  { name: 'HEAL +40', cost: 15 }, { name: 'MELEE +5', cost: 25 }, { name: 'MAX HP +15', cost: 30 }
+];
+const CHAIN_WINDOW = 400, HITSTOP = 50, HARD_LANDING = 220;
+const STRETCH = [0.85, 1.2], SQUASH = [0.8, 1.05]; // [scaleX, scaleY]
+const DASH_SPEED = 320, DASH_TIME = 200, DASH_COOLDOWN = 800, GHOST_GAP = 35, GHOST_LIFE = 180;
+const SLASH_TIME = 120, SLASH_COOLDOWN = 250, COMBO_WINDOW = 2500;
+const FUSION_WINDOW = 500, FUSION_COOLDOWN = 3000, SKILL_COOLDOWN = [600, 800];
+const MAX_ENEMIES = 12, MAX_THREADS = 60, ENEMY_SPEED = 35, PLAYER_HP = 100;
+const ROOMS = 8, HEAL_COST = 10;
+const SAVE_KEY = 'threadfall-save', MAX_LEVEL = 10;
+const upgradeCost = level => 20 + 15 * level;
+const ENEMY_COLOR = 0xffffff, DUMMY_COLOR = 0xc0504d;
+// w, h, color, speed, life (ms), damage, knockback
+// Effect frames in FX (64x64 cells): [first frame, frame count]
+const FXF = { bolt: [0, 4], rift: [4, 6], water: [10, 4], tsunami: [14, 6], rip: [20, 6], exit: [26, 6] };
+// w/h are hitbox sizes; ms is time per animation frame
+const SHOTS = {
+  space:   { w: 8,  h: 8,  fx: 'bolt',    ms: 80, speed: 220, life: 1200, damage: 15, knock: 60 },
+  rift:    { w: 10, h: 24, fx: 'rift',    ms: 45, speed: 0,   life: 400,  damage: 0,  knock: 0 },
+  water:   { w: 14, h: 20, fx: 'water',   ms: 70, speed: 170, life: 350,  damage: 5,  knock: 220 },
+  tsunami: { w: 40, h: 64, fx: 'tsunami', ms: 80, speed: 240, life: 2400, damage: 55, knock: 300 }
+};
+const overlaps = Phaser.Geom.Intersects.RectangleToRectangle;
+const just = Phaser.Input.Keyboard.JustDown;
+
+class Game extends Phaser.Scene {
+  // Every game object is created in create(); gameplay only recycles them
+  create() {
+    this.textures.addSpriteSheet('foes', foesImage, { frameWidth: 64, frameHeight: 36 });
+    this.textures.addSpriteSheet('fx', fxImage, { frameWidth: 64, frameHeight: 64 });
+    this.bg = this.add.image(0, 0, this.textures.addImage('bg', bgImage).key).setOrigin(0).setScrollFactor(0.25);
+    this.textures.addImage('floor', floorImage);
+    this.makeTextures();
+    this.textures.addSpriteSheet('boss', bossImg, { frameWidth: 144, frameHeight: 80 });
+    this.textures.addImage('orb', orbImg);
+    this.textures.addImage('spool', spoolImg);
+    this.textures.addImage('beam', beamImg);
+    this.textures.addImage('face', faceImg);
+    this.towers = this.add.tileSprite(0, 88, 384, 128, 'towers').setOrigin(0).setScrollFactor(0);
+    const atlas = this.textures.addImage('props', propsImage);
+    for (const [name, rect] of Object.entries(PARTS)) atlas.add(name, 0, ...rect);
+    this.textures.addSpriteSheet('hero', sheet, { frameWidth: 48, frameHeight: 32 });
+    // Scenery is pooled here and rearranged for every room
+    const prop = (frame, oy = 1) => this.add.image(0, 0, 'props', frame).setOrigin(0.5, oy);
+    this.cliffs = [prop('cliffL', 0), prop('cliffR', 0)];
+    this.chains = Array.from({ length: 8 }, () => prop('chain'));
+    this.bowls = Array.from({ length: 4 }, () => prop('bowl', 0));
+    this.flames = Array.from({ length: 4 }, () => prop('flame'));
+    const kinds = ['ruin', 'window', 'column']; // the gargoyle is an enemy now
+    this.decor = Array.from({ length: 14 }, (_, i) => prop(kinds[i % 3]));
+    this.arch = prop('arch');
+
+    // Static collider pool: every room's floor runs and ledges reuse these
+    this.blocks = Array.from({ length: BLOCKS }, () => ({
+      r: this.box(0, 208, TILE, TILE, 0, true).setVisible(false),
+      tile: this.add.tileSprite(0, 208, TILE, TILE, 'floor').setVisible(false)
+    }));
+    this.solids = this.blocks.map(b => b.r);
+    this.spikes = Array.from({ length: SPIKES }, () =>
+      this.add.tileSprite(0, 212, TILE, 8, 'spikes').setVisible(false));
+    this.worldW = ROOM_W;
+    this.exitX = ROOM_W - 24;
+    this.spawnList = [];
+    this.spawnIdx = 0;
+    this.mods = noMods();
+    this.runDmg = this.runHp = this.bannerEnd = this.loop = this.runTime = this.maxCombo = 0;
+    this.safeX = 20; this.safeY = 188; this.safeWait = 0;
+
+    this.player = this.box(30, 188, 16, 24, 0xffcc33, false).setVisible(false); // hitbox only
+    this.hero = this.add.image(30, 200, 'hero', 0).setOrigin(0.5, 1).setDepth(1);
+    this.swingLeft = this.hurtLeft = this.landLeft = this.animTime = 0;
+    this.blocking = this.sliding = false;
+    this.wallLock = this.wallGrace = this.wallSide = 0;
+    this.events.on('postupdate', this.animate, this); // runs after physics
+    this.player.body.setCollideWorldBounds(true);
+    this.physics.add.collider(this.player, this.solids);
+
+    // Enemy pool: every enemy type reuses these 12 instances
+    this.targets = Array.from({ length: MAX_ENEMIES }, () => this.makeTarget(ENEMY_COLOR, 45));
+    this.particles = Array.from({ length: MAX_PARTICLES }, () => ({
+      r: this.add.rectangle(0, 0, 2, 2, 0xd9a8ff).setDepth(2).setVisible(false), vx: 0, vy: 0, life: 0 }));
+    this.physics.add.collider(this.targets.map(t => t.r), this.solids);
+    const foe = () => this.add.image(0, 0, 'foes', 0).setOrigin(0.5, 1).setVisible(false);
+    this.needles = Array.from({ length: MAX_PROJECTILES }, () => ({
+      img: foe().setFrame(NEEDLE).setOrigin(0.5, 0.93), active: false, dir: 1, vx: 0, vy: 0, damage: 0 }));
+
+    const rect = (w, h, color) => this.add.rectangle(0, 0, w, h, color).setVisible(false);
+    this.ghosts = Array.from({ length: 8 }, () => ({
+      r: this.add.image(0, 0, 'hero').setOrigin(0.5, 1).setTint(0x8a4dff).setVisible(false), life: 0 }));
+    this.pool = Array.from({ length: 12 }, () => ({ r: this.add.image(0, 0, 'fx', 0).setDepth(2).setVisible(false), active: false }));
+    this.threads = Array.from({ length: MAX_THREADS }, () => ({
+      r: rect(4, 4, 0xd58cff).setBlendMode(Phaser.BlendModes.ADD), active: false, vx: 0, vy: 0 }));
+
+    this.slash = this.add.image(0, 0, 'hero', 33).setDepth(2).setVisible(false);
+
+    this.hitbox = new Phaser.Geom.Rectangle(0, 0, 24, 36);
+    this.boxA = new Phaser.Geom.Rectangle();
+    this.boxB = new Phaser.Geom.Rectangle();
+
+    const label = (x, y, color) => this.add.text(x, y, '', { font: '10px monospace', color }).setDepth(3);
+    this.fps = label(4, 4, '#0f0');
+    this.threadText = label(4, 15, '#d58cff');
+    this.hpText = label(4, 26, '#ff6666');
+    this.comboText = label(380, 4, '#ffdd55').setOrigin(1, 0);
+    this.waveText = label(380, 15, '#ffffff').setOrigin(1, 0);
+    this.time.addEvent({ delay: 250, loop: true, callback: () =>
+      this.fps.setText('FPS: ' + Math.round(this.game.loop.actualFps)) });
+
+    this.keys = this.input.keyboard.addKeys('A,D,W,LEFT,RIGHT,UP,SPACE,SHIFT,ONE,TWO,THREE,E,Q,R,S,DOWN,F');
+    this.input.mouse.disableContextMenu();
+    this.input.on('pointerdown', pointer => {
+      if (this.mapOpen || this.dead) return;
+      if (pointer.button === 2) return this.cast(0);
+      if (pointer.button === 0 && !pointer.wasTouch) this.attack(); // phones use ATK
+    });
+
+    this.coyote = this.buffer = this.dashLeft = this.dashWait = this.ghostWait = 0;
+    this.slashLeft = this.slashWait = this.slashMask = this.fusionWait = 0;
+    this.shake3 = new Phaser.Math.Vector2(2 / 384, 2 / 216); // exactly 2px, reused
+    this.facing = this.slashDir = 1;
+    this.skillWait = [0, 0];
+    this.skillUsed = [-Infinity, -Infinity];
+    this.combo = this.comboLeft = this.runThreads = 0;
+    this.createHud();
+    this.banner = this.add.text(192, 70, '', { font: '12px monospace', color: '#ffdd55',
+      backgroundColor: '#1a0b33', padding: { x: 6, y: 4 } })
+      .setOrigin(0.5).setDepth(4).setScrollFactor(0).setVisible(false);
+    this.dead = false;
+    this.loadSave();
+    this.threadText.setText('Threads: ' + this.currency);
+    this.createProgression();
+    this.createBoss();
+    this.createMenus();
+    this.createTouchControls();
+    this.createUI();
+    [this.fps, this.threadText, this.hpText, this.comboText, this.waveText, this.shade, this.menuTitle,
+      this.menuInfo, this.map, this.bossName, this.bossBack, this.bossFill,
+      this.toSanctuary.r, this.toSanctuary.label, this.buyHp.r, this.buyHp.label,
+      this.buyDmg.r, this.buyDmg.label, this.restartButton.r, this.restartButton.label,
+      ...this.nodes.map(n => n.dot)] // interactive children need their own scroll factor
+      .forEach(o => o.setScrollFactor(0));
+    const onHide = () => this.save();
+    window.addEventListener('pagehide', onHide);
+    this.inTitle = true; // keeps the saved run untouched until a choice is made
+    this.newRun();
+    this.openUI('main');
+  }
+
+  box(x, y, w, h, color, isStatic) {
+    const r = this.add.rectangle(x, y, w, h, color);
+    this.physics.add.existing(r, isStatic);
+    return r;
+  }
+
+  makeTarget(color, max) {
+    const r = this.box(0, 0, 14, 24, color, false).setVisible(false);
+    r.body.setCollideWorldBounds(true).setDragX(500);
+    r.body.enable = false;
+    const bar = (w, h, c) => this.add.rectangle(0, 0, w, h, c).setOrigin(0, 0.5).setVisible(false);
+    const img = this.add.image(0, 0, 'foes', 0).setOrigin(0.5, 1).setVisible(false);
+    return { r, img, kind: 'skel', state: 'patrol', timer: 0, homeX: 0, immune: false, hitDone: false, dir: -1, role: 'rusher', speedMul: 1, think: 0, mood: 'chase', lunge: 0,
+      lungeHit: false, retreat: 0, hold: 0, jumpWait: 0, anim: 0, swing: 0, color, max, hp: 0, active: false, back: bar(20, 4, 0x000000),
+      fill: bar(18, 2, 0x44dd66), flash: 0, stun: 0, windup: 0, rest: 0, refill: 0 };
+  }
+
+  enable(t, x, y) {
+    t.stop = 0;
+    t.r.body.moves = true;
+    t.active = true;
+    t.hp = t.max;
+    t.flash = t.stun = t.windup = t.rest = t.refill = 0;
+    t.r.setScale(t.scale || 1);
+    t.r.body.enable = true;
+    t.r.body.reset(x, y);
+    t.anim = t.swing = t.lunge = t.retreat = t.jumpWait = t.hold = 0;
+    t.think = Phaser.Math.Between(200, 800);
+    t.mood = 'chase';
+    t.r.setVisible(false); // the rectangle is only the hitbox
+    // reset the state machine and physics flags for whatever this slot is now
+    t.state = t.kind === 'gargoyle' ? 'perch' : t.kind === 'weaver' ? 'hover' : 'patrol';
+    t.timer = t.kind === 'weaver' ? 2200 : 0;
+    t.homeX = x;
+    t.homeY = y;
+    t.immune = false;
+    t.r.body.setAllowGravity(t.kind === 'skel' || t.kind === 'gargoyle');
+    t.img.setAngle(0);
+    t.img.setOrigin(0.5, 1).setCrop();
+    t.r.body.checkCollision.none = t.kind === 'boss';
+    t.r.body.checkCollision.down = true;
+    if (t.kind === 'gargoyle') t.img.setTexture('props', 'gargoyle');
+    else t.img.setTexture('foes', 0);
+    t.img.setVisible(true).setScale(t.scale || 1).setPosition(x, y + 12);
+    t.back.setVisible(!t.boss); // boss uses the big bar
+    t.back.setPosition(x - 10, y - 23); t.fill.setPosition(x - 9, y - 23);
+    t.fill.setScale(1).setVisible(!t.boss);
+  }
+
+  disable(t) {
+    if (t.boss) this.clearBoss();
+    t.active = false;
+    t.r.body.enable = false;
+    t.r.setVisible(false);
+    t.img.setVisible(false);
+    t.back.setVisible(false);
+    t.fill.setVisible(false);
+  }
+
+  createProgression() {
+    this.portal = this.add.image(360, 181, 'fx', FXF.exit[0]);
+    this.rip = this.add.image(0, 0, 'fx', FXF.rip[0]).setDepth(2).setVisible(false);
+    this.ripLeft = 0;
+    this.pedestals = SHOP.map((_, i) => {
+      const x = 130 + i * 100;
+      const img = this.add.image(x, 201, 'props', 'stall').setOrigin(0.5, 1).setInteractive({ useHandCursor: true });
+      const label = this.add.text(x, 140, '', { font: '8px monospace', color: '#7ff0c8', align: 'center' })
+        .setOrigin(0.5);
+      img.on('pointerdown', p => { if (p.button === 0) { this.slashWait = 100; this.usePedestal(i); } });
+      return { img, label };
+    });
+
+    // Door choice screen, built once and re-dressed after each room
+    const text = (x, y, size, color) => this.add.text(x, y, '',
+      { font: 'bold ' + size + 'px monospace', color, align: 'center' }).setOrigin(0.5);
+    this.nodes = [0, 1, 2].map(i => {
+      const x = 68 + i * 124;
+      const dot = this.add.rectangle(x, 118, 112, 164, 0x170d30).setInteractive({ useHandCursor: true });
+      const arch = this.add.image(x, 118, 'props', 'arch').setOrigin(0.5, 0.72).setScale(1.4);
+      const swirl = this.add.image(x, 100, 'fx', FXF.exit[0]).setScale(1.3);
+      const node = { dot, arch, swirl, tag: text(x, 46, 9, '#fff'), label: text(x, 144, 9, '#ffe9a8'),
+        info: text(x, 172, 8, '#ffffff'), key: text(x, 192, 8, '#9d8fc4') };
+      node.key.setText('[' + (i + 1) + ']');
+      dot.on('pointerdown', p => { if (p.button === 0) this.choose(i); });
+      dot.on('pointerover', () => dot.setFillStyle(0x2c1a58));
+      dot.on('pointerout', () => dot.setFillStyle(0x170d30));
+      return node;
+    });
+    this.offers = [];
+    this.mapTitle = text(192, 16, 11, '#d58cff');
+    this.map = this.add.container(0, 0, [
+      this.add.rectangle(192, 108, 384, 216, 0x07040f, 0.96), this.mapTitle,
+      ...this.nodes.flatMap(n => [n.dot, n.arch, n.swirl, n.tag, n.label, n.info, n.key])
+    ]).setDepth(10).setVisible(false);
+    this.buffText = this.add.text(380, 204, '', { font: '8px monospace', color: '#7ff0c8',
+      stroke: '#0a0418', strokeThickness: 2 }).setOrigin(1, 0).setDepth(3).setScrollFactor(0);
+  }
+
+  createBoss() {
+    this.laser = this.add.tileSprite(ROOM_W / 2, 193, ROOM_W, 16, 'beam').setDepth(2).setVisible(false);
+    this.spool = this.add.image(0, 0, 'spool').setDepth(2).setVisible(false);
+    this.bossName = this.add.text(192, 52, 'THE FOLDMASTER', { font: '10px monospace', color: '#d58cff' })
+      .setOrigin(0.5).setDepth(3).setVisible(false);
+    this.bossBack = this.add.rectangle(192, 62, 184, 7, 0x000000).setDepth(3).setVisible(false);
+    this.bossFill = this.add.rectangle(102, 62, 180, 5, 0xb266ff).setOrigin(0, 0.5)
+      .setDepth(3).setVisible(false);
+    this.marks = Array.from({ length: 5 }, () =>
+      this.add.rectangle(0, 104, 3, 192, 0xd24dff, 0.35).setVisible(false));
+    this.slamRing = this.add.ellipse(0, 196, SLAM_RANGE * 2, 10, 0xff4466, 0.55).setVisible(false);
+    this.boss = null;
+    this.shake3px = new Phaser.Math.Vector2(3 / 384, 3 / 216);
+  }
+
+  startBoss(t) {
+    this.boss = t;
+    t.state = 'rise';
+    t.timer = 1000;
+    t.immune = true;
+    t.phase2 = false;
+    t.taken = 0;
+    t.last = t.queued = '';
+    t.img.setTexture('boss', 0).setOrigin(0.5, 1).setScale(1);
+    this.bossName.setVisible(true);
+    this.bossBack.setVisible(true);
+    this.bossFill.setScale(1).setVisible(true);
+  }
+
+  hideTells() {
+    for (const m of this.marks) m.setVisible(false);
+    this.slamRing.setVisible(false);
+  }
+
+  clearBoss() {
+    this.hideTells();
+    this.laser.setVisible(false);
+    this.bossName.setVisible(false);
+    this.bossBack.setVisible(false);
+    this.bossFill.setVisible(false);
+    for (const n of this.needles) if (n.orb) { n.active = false; n.img.setVisible(false); }
+  }
+
+  // rise -> hover -> (orbs | fold -> warn -> beam) -> hover ...
+  // hover -> pick an attack -> recover -> hover. Three phases, no allocations.
+  updateBoss(t, delta) {
+    const body = t.r.body, p = this.player;
+    body.setVelocity(0, 0);
+    t.timer -= delta;
+    if (t.state === 'dying') {
+      if (t.timer <= 0) this.finishBoss(t);
+      return;
+    }
+    const phase3 = t.hp <= t.max / 4;
+
+    if (t.state === 'hover') {
+      // glide to a fighting distance instead of hanging in one spot
+      const dx = p.x - t.r.x, gap = Math.abs(dx), speed = phase3 ? 70 : t.phase2 ? 55 : 40;
+      if (t.r.x > 32 && t.r.x < ROOM_W - 32 || dx * (ROOM_W / 2 - t.r.x) > 0) {
+        body.setVelocityX(gap > 110 ? Math.sign(dx) * speed : gap < 50 ? -Math.sign(dx) * speed : 0);
+      }
+      if (!t.phase2 && t.hp <= t.max / 2) {
+        t.phase2 = true;
+        t.state = 'pulse';
+        t.timer = 600;
+        this.cameras.main.shake(150, this.shake3px);
+        this.summon(Math.max(40, t.r.x - 70));
+        this.summon(Math.min(ROOM_W - 40, t.r.x + 70));
+        return;
+      }
+      if (t.taken >= COUNTER_DAMAGE) return this.beginAttack(t, 'sweep'); // escape and punish
+    }
+    if (t.state === 'hover' || t.state === 'orbs' || t.state === 'rain') {
+      body.setVelocityY((BOSS_Y + Math.sin(this.time.now * 0.004) * 5 - t.r.y) * 6);
+    }
+    if (t.state === 'beam' && !t.hitDone && this.dashLeft <= 0 && p.y + 12 > 188) {
+      t.hitDone = true;
+      this.hurtPlayer(t.damage);
+      if (!t.active) return;
+    }
+    if (t.state === 'warn') this.laser.setAlpha(t.timer % 160 < 80 ? 1 : 0.4);
+    if (t.state === 'slam') this.slamRing.setAlpha(t.timer % 120 < 60 ? 0.8 : 0.3);
+    if (t.timer > 0) return;
+
+    const recover = ms => { t.state = 'recover'; t.timer = ms; };
+    switch (t.state) {
+      case 'rise':
+      case 'pulse':
+      case 'recover':
+        t.immune = false;
+        if (t.queued) { // phase 3 chains a second attack
+          const next = t.queued;
+          t.queued = '';
+          return this.begi

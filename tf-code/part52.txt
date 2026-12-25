@@ -1,0 +1,255 @@
+﻿ this.fuse()) return;
+    const p = this.player, dir = this.facing;
+    this.spawnShot(slot === 0 ? 'space' : 'water', p.x + dir * 14, p.y, dir);
+  }
+
+  fuse() {
+    if (this.fusionWait > 0) return false;
+    this.fusionWait = FUSION_COOLDOWN * this.mods.cool;
+    this.skillUsed[0] = this.skillUsed[1] = -Infinity;
+    const p = this.player, dir = this.facing, y = p.y - 20;
+    this.ripLeft = 450;
+    this.rip.setPosition(p.x + dir * 22, y).setAlpha(1).setVisible(true);
+    this.spawnShot('tsunami', p.x + dir * 36, y, dir);
+    return true;
+  }
+
+  updateSkills(delta) {
+    const k = this.keys;
+    this.skillWait[0] -= delta;
+    this.skillWait[1] -= delta;
+    this.fusionWait -= delta;
+    if (just(k.Q) && !this.blocking) this.fuse();
+    if (just(k.ONE)) this.cast(0);
+    const two = just(k.TWO), e = just(k.E);
+    if (two || e) this.cast(1);
+
+    for (const shot of this.pool) {
+      if (!shot.active) continue;
+      const { r, def, type, dir } = shot;
+      shot.life -= delta;
+      r.x += dir * def.speed * delta / 1000;
+      // animate: the rift opens once and holds, the others loop
+      const idx = Math.floor((def.life - shot.life) / def.ms);
+      if (shot.stop > 0) { shot.stop -= delta; shot.life += delta; r.x -= dir * def.speed * delta / 1000; continue; }
+      if (type === 'tsunami') { // the wave swallows needles and rift orbs
+        for (const n of this.needles) {
+          if (n.active && Math.abs(n.img.x - r.x) < 24 && Math.abs(n.img.y - r.y) < 34) {
+            n.active = false;
+            n.img.setVisible(false);
+          }
+        }
+      }
+      r.setFrame(shot.first + (type === 'rift' ? Math.min(idx, shot.count - 1) : idx % shot.count));
+      if (type === 'rift') r.setAlpha(Math.min(1, shot.life / 120));
+      this.boxA.setTo(r.x - def.w / 2, r.y - def.h / 2, def.w, def.h);
+      let impact = false;
+      for (let i = 0; def.damage && i < this.targets.length; i++) {
+        const t = this.targets[i], bit = 1 << i;
+        if (!t.active || t.immune || t.hp <= 0 || (shot.mask & bit) ||
+            !overlaps(this.boxA, t.r.getBounds(this.boxB))) continue;
+        shot.mask |= bit;
+        this.hit(t, dir, def.damage, def.knock);
+        impact = true;
+        if (type === 'tsunami') { // heavy synergy hit
+          shot.stop = HITSTOP;
+          this.cameras.main.shake(90, this.shake3px);
+          if (t.active && !t.boss) {
+            t.r.body.setVelocityX(dir * def.knock);
+            t.stun = 300;
+          }
+          if (t.active) { t.stop = HITSTOP; t.r.body.moves = false; }
+        }
+        if (type === 'space') break; // bolt stops at first target
+      }
+
+      if (type === 'space') {
+        if (impact || shot.life <= 0 || r.x < 0 || r.x > this.worldW ||
+            this.solids.some(o => o.body.enable && overlaps(this.boxA, o.getBounds(this.boxB)))) {
+          r.x = Phaser.Math.Clamp(r.x, 5, this.worldW - 5);
+          this.setShot(shot, 'rift', dir);
+        }
+      } else if (shot.life <= 0) {
+        shot.active = false;
+        r.setVisible(false);
+      }
+    }
+  }
+
+  updateDash(delta) {
+    const body = this.player.body, pressed = just(this.keys.SHIFT);
+    if (this.dashLeft <= 0) {
+      this.dashWait -= delta;
+      if (!pressed || this.dashWait > 0) return false;
+      this.dashLeft = DASH_TIME;
+      this.ghostWait = 0;
+      body.setAllowGravity(false);
+    } else if ((this.dashLeft -= delta) <= 0) {
+      body.setAllowGravity(true);
+      this.dashWait = DASH_COOLDOWN * this.mods.dash;
+      return false;
+    }
+    body.setVelocity(this.facing * DASH_SPEED, 0);
+    if ((this.ghostWait -= delta) <= 0) {
+      this.ghostWait = GHOST_GAP;
+      const g = this.ghosts.find(o => o.life <= 0);
+      if (g) {
+        g.life = GHOST_LIFE;
+        g.r.setPosition(this.hero.x, this.hero.y).setFrame(this.hero.frame.name)
+          .setFlipX(this.facing < 0).setAlpha(0.6).setVisible(true);
+      }
+    }
+    return true;
+  }
+
+  animate(time, delta) {
+    document.body.classList.toggle('menu', !!(this.mapOpen || this.dead || this.uiOpen));
+    const body = this.player.body, hero = this.hero;
+    hero.setPosition(this.player.x, this.player.y + 12).setFlipX(this.facing < 0);
+    if (this.dead || this.mapOpen || this.uiOpen) return;
+    if (this.stop > 0) return this.updateFoes(delta); // hold the pose
+
+    const ease = Math.min(1, delta / 80);
+    this.squashX += (1 - this.squashX) * ease;
+    this.squashY += (1 - this.squashY) * ease;
+
+    const grounded = body.blocked.down || this.dashLeft > 0;
+    if (grounded && !this.wasGrounded) {
+      this.landLeft = 150;
+      if (this.fallSpeed > HARD_LANDING) [this.squashX, this.squashY] = SQUASH;
+    }
+    this.fallSpeed = grounded ? 0 : Math.max(0, body.velocity.y);
+    hero.setScale(this.squashX, this.squashY);
+    this.wasGrounded = grounded;
+    this.updateFoes(delta);
+    this.swingLeft -= delta;
+    this.hurtLeft -= delta;
+    this.landLeft -= delta;
+
+    // state: [first frame, frame count, ms per frame, loops]
+    const state = this.hurtLeft > 0 ? 'hurt' : this.swingLeft > 0 ? 'attack'
+      : this.dashLeft > 0 ? 'dash' : this.sliding ? 'wall' : this.blocking ? 'block' : !grounded ? (body.velocity.y < 0 ? 'jump' : 'fall')
+      : body.velocity.x !== 0 ? 'run' : this.landLeft > 0 ? 'land' : 'idle';
+    if (state !== this.animState) { this.animState = state; this.animTime = 0; }
+    const [first, count, ms, loops] = ANIMS[state];
+    const i = Math.floor(this.animTime / ms);
+    if (state === 'attack') {
+      const a = ATTACKS[this.step];
+      const f = Math.floor((a.cooldown - this.swingLeft) / a.cooldown * a.frames);
+      hero.setFrame(a.frame + Phaser.Math.Clamp(f, 0, a.frames - 1));
+    } else {
+      hero.setFrame(first + (loops ? i % count : Math.min(i, count - 1)));
+    }
+    this.animTime += delta;
+  }
+
+  update(time, delta) {
+    if (this.uiOpen) return;
+    this.updateHud(delta);
+    if (this.mapOpen) for (const n of this.nodes) n.swirl.setFrame(FXF.exit[0] + Math.floor(time / 90) % 6);
+    if (this.mapOpen && this.map.alpha < 1) this.map.setAlpha(Math.min(1, this.map.alpha + delta / 220));
+    if (this.dead) return this.updateMenu();
+    if (this.mapOpen) { // gameplay frozen
+      const k = this.keys;
+      [k.ONE, k.TWO, k.THREE].forEach((key, i) => { if (just(key)) this.choose(i); });
+      return;
+    }
+    this.runTime += delta;
+    this.updateRoom(time);
+    if (this.mapOpen) return;
+    this.updateTargets(delta);
+    if (this.dead) return;
+    if (this.player.y >= 200) this.fallInPit(); // feet in the spikes
+    this.updateSlash(delta);
+    this.updateSkills(delta);
+    this.updateEffects(time, delta);
+
+    const k = this.keys, body = this.player.body;
+    const dir = (k.D.isDown || k.RIGHT.isDown) - (k.A.isDown || k.LEFT.isDown);
+    if (dir) this.facing = dir;
+
+    const space = just(k.SPACE), w = just(k.W), up = just(k.UP);
+    const held = k.SPACE.isDown || k.W.isDown || k.UP.isDown;
+    this.coyote = body.blocked.down ? COYOTE : this.coyote - delta;
+    this.buffer = space || w || up ? BUFFER : this.buffer - delta;
+
+    if (this.stop > 0) { // jump input above is still buffered
+      if ((this.stop -= delta) <= 0) body.moves = true;
+      return;
+    }
+
+    if (this.updateDash(delta)) {
+      this.blocking = this.sliding = false;
+      this.wallLock = 0;
+      return;
+    }
+
+    // Block: hold S / Down on the ground
+    const grounded = body.blocked.down;
+    if (grounded && (this.safeWait -= delta) <= 0 && this.groundAt(this.player.x - 6, body.bottom) && this.groundAt(this.player.x + 6, body.bottom)) {
+      this.safeX = this.player.x;
+      this.safeY = this.player.y;
+      this.safeWait = 300;
+    }
+    this.blocking = grounded && (k.S.isDown || k.DOWN.isDown) &&
+      this.buffer <= 0 && this.swingLeft <= 0;
+
+    // Wall slide: airborne, falling, pushing into a wall
+    const side = body.blocked.left ? -1 : body.blocked.right ? 1 : 0;
+    this.sliding = !grounded && side !== 0 && dir === side && body.velocity.y >= 0;
+    this.wallGrace -= delta;
+    if (this.sliding) {
+      this.wallGrace = WALL_GRACE;
+      this.wallSide = side;
+      if (body.velocity.y > WALL_SLIDE) body.setVelocityY(WALL_SLIDE);
+    }
+
+    // Wall jump: kick away from the wall
+    if (this.buffer > 0 && this.coyote <= 0 && this.wallGrace > 0) {
+      body.setVelocityY(-JUMP * this.mods.jump);
+      this.facing = -this.wallSide;
+      this.wallLock = WALL_JUMP_LOCK;
+      [this.squashX, this.squashY] = STRETCH;
+      this.buffer = this.wallGrace = 0;
+      this.sliding = false;
+    }
+
+    this.wallLock -= delta;
+    if (this.wallLock > 0 && !grounded) {
+      this.facing = -this.wallSide;
+      body.setVelocityX(this.facing * WALL_JUMP_X);
+    } else {
+      body.setVelocityX(this.blocking ? 0 : dir * SPEED * this.mods.speed);
+    }
+    if (this.moveLeft > 0) { // attack step
+      this.moveLeft -= delta;
+      body.setVelocityX(this.slashDir * ATTACKS[this.step].step);
+    }
+    if (this.buffer > 0 && this.coyote > 0) {
+      [this.squashX, this.squashY] = STRETCH;
+      body.setVelocityY(-JUMP * this.mods.jump);
+      this.buffer = this.coyote = 0;
+    }
+    if (!held && body.velocity.y < -JUMP_CUT) body.setVelocityY(-JUMP_CUT);
+  }
+}
+
+// Start once the embedded images have decoded
+const [sheet, bgImage, propsImage, foesImage, fxImage, floorImage] = [SHEET, BG, PROPS, FOES, FX, FLOOR].map(src => Object.assign(new Image(), { src }));
+const [bossImg, orbImg, spoolImg, beamImg, faceImg] = [BOSS, ORB, SPOOL, BEAM, FACE].map(src => Object.assign(new Image(), { src }));
+Promise.all([sheet, bgImage, propsImage, foesImage, fxImage, floorImage,
+  bossImg, orbImg, spoolImg, beamImg, faceImg].map(img => img.decode())).then(() => new Phaser.Game({
+  type: Phaser.AUTO,
+  width: 384,
+  height: 216,
+  backgroundColor: '#1a1a2e',
+  pixelArt: true,
+  fps: { target: 60, limit: 60 },
+  powerPreference: 'high-performance',
+  physics: { default: 'arcade', arcade: { gravity: { y: 900 }, fps: 60 } },
+  scene: Game
+}));
+</script>
+</body>
+</html>
+

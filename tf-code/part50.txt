@@ -1,0 +1,591 @@
+﻿nAttack(t, next);
+        }
+        t.state = 'hover';
+        t.timer = phase3 ? 600 : t.phase2 ? 840 : 1200;
+        break;
+      case 'hover': {
+        const list = p.y < 170 ? PICKS.high : Math.abs(p.x - t.r.x) < 70 ? PICKS.near : PICKS.far;
+        let i = Phaser.Math.Between(0, list.length - 1);
+        if (list[i] === t.last) i = (i + 1) % list.length; // never the same twice in a row
+        this.beginAttack(t, list[i]);
+        break;
+      }
+      case 'orbs':
+        this.fireOrbs(t);
+        recover(300);
+        break;
+      case 'rain':
+        this.dropRain(t);
+        recover(400);
+        break;
+      case 'blink': // reappear behind the player
+        body.reset(Phaser.Math.Clamp(p.x - this.facing * 36, 40, ROOM_W - 40), BOSS_Y);
+        t.state = 'slam';
+        t.timer = t.phase2 ? 400 : 500;
+        this.slamRing.setPosition(t.r.x, 196).setVisible(true);
+        break;
+      case 'slam':
+        this.slamRing.setVisible(false);
+        this.cameras.main.shake(100, this.shake3px);
+        this.burst(t.r.x, 192);
+        if (this.dashLeft <= 0 && Math.abs(p.x - t.r.x) < SLAM_RANGE && p.y > 160) {
+          this.hurtPlayer(t.damage, t.r.x);
+          if (!t.active) return;
+        }
+        recover(600); // the best opening in the fight
+        break;
+      case 'fold': // appear on the far side of the player, still on screen
+        body.reset(Phaser.Math.Clamp(p.x + (p.x < ROOM_W / 2 ? 150 : -150), 40, ROOM_W - 40), BOSS_Y);
+        t.state = 'warn';
+        t.timer = 600;
+        this.laser.setScale(1, 0.15).setVisible(true);
+        break;
+      case 'warn':
+        t.state = 'beam';
+        t.timer = 500;
+        t.hitDone = false;
+        this.laser.setScale(1).setAlpha(1);
+        break;
+      default: // beam
+        this.laser.setVisible(false);
+        if (phase3) t.queued = 'orbs';
+        recover(250);
+    }
+  }
+
+  beginAttack(t, name) {
+    t.taken = 0;
+    t.last = name;
+    t.state = name === 'sweep' ? 'fold' : name;
+    t.timer = name === 'rain' ? 700 : name === 'orbs' ? 400 : 300;
+    if (name !== 'rain') return;
+    // mark where the orbs will fall, leading the player's movement
+    const count = t.phase2 ? 5 : 3, lead = this.player.x + this.player.body.velocity.x * 0.5;
+    for (let i = 0; i < count; i++) {
+      this.marks[i].setPosition(Phaser.Math.Clamp(lead + (i - (count - 1) / 2) * 44, 10, ROOM_W - 10), 104)
+        .setVisible(true);
+    }
+  }
+
+  dropRain(t) {
+    for (const m of this.marks) {
+      if (!m.visible) continue;
+      m.setVisible(false);
+      for (const n of this.needles) {
+        if (n.active) continue;
+        n.active = true;
+        n.orb = false; // falls straight down
+        n.damage = 14;
+        n.vx = 0;
+        n.vy = RAIN_SPEED;
+        n.dir = 1;
+        n.img.setTexture('orb').setOrigin(0.14, 0.5).setFlipX(false)
+          .setRotation(-Math.PI / 2).setPosition(m.x, 8).setVisible(true);
+        break;
+      }
+    }
+  }
+
+  // 3 homing orbs, 5 from phase 2, aimed where the player is heading
+  fireOrbs(t) {
+    const p = this.player, count = t.phase2 ? 5 : 3;
+    const aim = Math.atan2(p.y - t.r.y, p.x + p.body.velocity.x * 0.4 - t.r.x);
+    let k = 0;
+    for (const n of this.needles) {
+      if (n.active) continue;
+      n.active = n.orb = true;
+      n.damage = 12;
+      n.a = aim + (k - (count - 1) / 2) * 0.6;
+      n.life = 2500;
+      n.img.setTexture('orb').setOrigin(0.14, 0.5).setFlipX(false).setPosition(t.r.x, t.r.y - 8).setVisible(true);
+      if (++k === count) return;
+    }
+  }
+
+  // All boss visuals, driven by the state: no tweens, nothing allocated
+  // Picks the art frame from the boss state: no tweens, nothing allocated
+  drawBoss(t) {
+    const now = this.time.now, left = t.timer;
+    const step = (first, count, total) => first + Phaser.Math.Clamp(Math.floor((total - left) / total * count), 0, count - 1);
+    let frame = 4 + Math.floor(now / 140) % 4; // idle
+    switch (t.state) {
+      case 'rise': frame = step(0, 4, 1000); break;
+      case 'orbs': frame = step(8, 3, 400); break;                          // raise, gather, charge
+      case 'rain': frame = step(8, 3, 700); break;
+      case 'blink': frame = step(13, 3, 300); break;
+      case 'slam': frame = left > 320 ? 16 : left > 220 ? 17 : left > 100 ? 18 : 19; break;
+      case 'fold': frame = step(13, 3, 300); break;                         // stretch, flash, vanish
+      case 'warn': frame = left > 450 ? 16 : left > 350 ? 17 : left > 200 ? 18 : 19; break;
+      case 'beam': frame = 20; break;
+      case 'recover': frame = t.last === 'orbs' || t.last === 'rain' ? (left > 150 ? 11 : 12) : 21; break;
+      case 'dying': frame = step(22, 5, COLLAPSE); break;
+    }
+    const sweeping = t.state === 'warn' || t.state === 'beam';
+    // the art faces left
+    t.img.setFrame(frame).setPosition(t.r.x, t.r.y + 32)
+      .setFlipX(sweeping ? t.r.x < ROOM_W / 2 : this.player.x > t.r.x);
+    if (t.flash > 0) t.img.setTintFill(0xffffff);
+    else if (t.state === 'pulse') t.img.setTintFill(0x55ffff);
+    else t.img.setTint(t.phase2 ? 0xbbffff : 0xffffff);
+  }
+
+  startCollapse(t) {
+    t.state = 'dying';
+    t.timer = COLLAPSE;
+    t.immune = true;
+    this.laser.setVisible(false);
+    this.hideTells();
+    for (const n of this.needles) { n.active = false; n.img.setVisible(false); }
+    for (const o of this.targets) if (o !== t && o.active) this.disable(o);
+    this.cameras.main.flash(350, 190, 130, 255);
+  }
+
+  finishBoss(t) {
+    const x = Phaser.Math.Clamp(t.r.x, 40, ROOM_W - 40), y = t.r.y;
+    this.disable(t);
+    this.burst(x, y);
+    this.dropThreads(x, y, 25);
+    this.spool.setPosition(x, y).setVisible(true);
+  }
+
+  summon(x) {
+    const t = this.freeEnemy();
+    if (!t) return;
+    t.boss = false;
+    t.kind = 'skel';
+    t.max = Math.round(FOE.skel.hp * (1 + LOOP_HP * this.loop));
+    t.damage = FOE.skel.damage;
+    t.color = FOE.skel.color;
+    t.drop = 2;
+    t.scale = 1;
+    this.enable(t, x, 188);
+  }
+
+  loadSave() {
+    let data = {};
+    try { data = JSON.parse(localStorage.getItem(SAVE_KEY)) || {}; } catch (e) { /* no save */ }
+    const num = v => Number.isInteger(v) && v > 0 ? v : 0;
+    this.savedRun = data.run && data.run.room >= 1 && data.run.room <= ROOMS && data.run.hp > 0 ? data.run : null;
+    this.currency = num(data.threads);
+    this.hpLevel = Math.min(num(data.hp), MAX_LEVEL);
+    this.dmgLevel = Math.min(num(data.dmg), MAX_LEVEL);
+  }
+
+  save() {
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify(
+        { threads: this.currency, hp: this.hpLevel, dmg: this.dmgLevel,
+          run: this.inTitle ? this.savedRun : this.dead || !this.roomType ? null : {
+            room: this.room, type: this.roomType, hp: this.playerHp, runHp: this.runHp, runDmg: this.runDmg,
+            loop: this.loop, mods: this.mods, time: this.runTime, combo: this.maxCombo, threads: this.runThreads } }));
+    } catch (e) { /* storage blocked: play on without saving */ }
+  }
+
+  maxHp() { return PLAYER_HP + 10 * this.hpLevel + this.runHp; }
+  slashDamage() { return 10 + 2 * this.dmgLevel + this.runDmg; }
+
+  // In-game HUD: portrait, bars, skill icons and a big combo counter
+  createHud() {
+    const fix = o => o.setScrollFactor(0).setDepth(3);
+    const box = (x, y, w, h, c) => fix(this.add.rectangle(x, y, w, h, c).setOrigin(0, 0));
+    const text = (x, y, str, size, color) => fix(this.add.text(x, y, str, { font: 'bold ' + size + 'px monospace',
+      color, stroke: '#0a0418', strokeThickness: 2 }));
+    box(3, 3, 24, 24, 0x120a2c).setStrokeStyle(1, 0xb9a6e8);
+    fix(this.add.image(15, 15, 'face'));
+    box(30, 4, 92, 9, 0x0a0418).setStrokeStyle(1, 0x8b7bb8);
+    this.hpLag = box(31, 5, 90, 7, 0xffe9a8);  // trails behind to show damage taken
+    this.hpFill = box(31, 5, 90, 7, 0xd9364a);
+    box(30, 15, 66, 4, 0x0a0418);
+    this.waveBar = box(31, 16, 64, 2, 0x33ddff); // Portal Wave charge
+    this.hpText.setText('').setPosition(34, 4).setFontSize(8).setDepth(4).setStroke('#0a0418', 2);
+    this.threadText.setPosition(30, 20).setFontSize(8).setStroke('#0a0418', 2).setColor('#ffffff');
+    this.icons = [['bolt', 0, '1'], ['water', 1, '2']].map(([fx, i, key]) => {
+      const x = 4 + i * 22;
+      box(x, 31, 19, 19, 0x2a145a).setStrokeStyle(1, 0xb266ff);
+      fix(this.add.image(x + 9.5, 40.5, 'fx', FXF[fx][0]).setScale(0.6));
+      const shade = box(x, 31, 19, 19, 0x05020f).setAlpha(0.7);
+      text(x + 7, 47, key, 7, '#ffffff');
+      return shade;
+    });
+    this.waveText.setPosition(4, 204).setOrigin(0, 0).setFontSize(8).setStroke('#0a0418', 2);
+    this.fps.setPosition(128, 4).setFontSize(8);
+    this.comboText.setVisible(false);
+    this.comboBig = text(352, 18, '', 20, '#ffc533').setOrigin(0.5).setStroke('#7a2b00', 4).setAngle(-7);
+    this.comboWord = text(352, 33, 'COMBO!', 9, '#fff1b0').setOrigin(0.5).setStroke('#7a2b00', 3).setAngle(-7);
+    this.shownCombo = -1;
+    this.lagHp = 1;
+  }
+
+  updateHud(delta) {
+    const hp = Phaser.Math.Clamp(this.playerHp / this.maxHp(), 0, 1), ease = Math.min(1, delta / 250);
+    this.hpFill.setScale(hp, 1);
+    this.lagHp = hp > this.lagHp ? hp : this.lagHp + (hp - this.lagHp) * ease;
+    this.hpLag.setScale(this.lagHp, 1);
+    this.waveBar.setScale(1 - Phaser.Math.Clamp(this.fusionWait / (FUSION_COOLDOWN * this.mods.cool), 0, 1), 1);
+    for (let i = 0; i < 2; i++) {
+      this.icons[i].setScale(1, Phaser.Math.Clamp(this.skillWait[i] / (SKILL_COOLDOWN[i] * this.mods.cool), 0, 1));
+    }
+    if (this.combo !== this.shownCombo) { // only redraw text when the number changes
+      this.shownCombo = this.combo;
+      this.comboBig.setText(this.combo + 'x').setVisible(this.combo > 1).setScale(1.6);
+      this.comboWord.setVisible(this.combo > 1);
+    }
+    const s = this.comboBig.scaleX;
+    if (s > 1) this.comboBig.setScale(Math.max(1, s - delta / 200));
+  }
+
+  // ---------- title, pause and settings (HTML overlay, so it stays sharp) ----------
+  createUI() {
+    this.opts = { shake: true, fps: true };
+    try { Object.assign(this.opts, JSON.parse(localStorage.getItem(OPTIONS_KEY))); } catch (e) { /* defaults */ }
+    const cam = this.cameras.main, shake = cam.shake;
+    cam.shake = (duration, intensity) => this.opts.shake ? shake.call(cam, duration, intensity) : cam;
+    this.ui = document.getElementById('ui');
+    const stage = document.getElementById('stage');
+    for (let i = 0; i < 16; i++) { // drifting motes, animated by CSS only
+      const m = document.createElement('div');
+      m.className = 'mote';
+      m.style.cssText = 'left:' + Math.random() * 100 + '%;animation-duration:' + (6 + Math.random() * 7) +
+        's;animation-delay:' + -Math.random() * 12 + 's';
+      stage.appendChild(m);
+    }
+    for (const b of this.ui.querySelectorAll('button')) {
+      b.tabIndex = -1;
+      b.addEventListener('pointerenter', () => this.select(b));
+      b.addEventListener('click', () => this.uiAction(b.dataset.a));
+    }
+    document.getElementById('pausebtn').addEventListener('click', () => this.pauseGame());
+    window.addEventListener('keydown', e => {
+      if (!this.uiOpen) {
+        if (e.key === 'Escape') this.pauseGame();
+        return;
+      }
+      const list = [...this.ui.querySelectorAll('.panel.on button:not(:disabled)')];
+      const i = list.indexOf(this.selected);
+      if (['ArrowDown', 's', 'S'].includes(e.key)) this.select(list[(i + 1) % list.length]);
+      else if (['ArrowUp', 'w', 'W'].includes(e.key)) this.select(list[(i + list.length - 1) % list.length]);
+      else if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); this.uiAction(this.selected.dataset.a); }
+      else if (e.key === 'Escape') this.uiAction(this.panel === 'pause' ? 'resume' : 'back');
+    });
+    this.applyOptions();
+  }
+
+  select(b) {
+    if (!b || b.disabled) return;
+    if (this.selected) this.selected.classList.remove('sel');
+    this.selected = b;
+    b.classList.add('sel');
+  }
+
+  openUI(panel) {
+    if (panel === 'main' || panel === 'pause') this.home = panel;
+    this.uiOpen = true;
+    this.panel = panel;
+    this.physics.pause();
+    this.input.keyboard.resetKeys();
+    this.ui.classList.remove('gone');
+    this.ui.classList.toggle('pause', this.home === 'pause');
+    for (const el of this.ui.querySelectorAll('.panel')) el.classList.toggle('on', el.dataset.p === panel);
+    this.ui.querySelector('[data-a=continue]').disabled = !this.savedRun;
+    const first = panel === 'main' && this.savedRun ? '[data-a=continue]' : 'button:not(:disabled)';
+    this.select(this.ui.querySelector('.panel.on ' + first));
+    document.body.classList.add('menu');
+  }
+
+  closeUI() {
+    this.uiOpen = false;
+    this.ui.classList.add('gone');
+    this.input.keyboard.resetKeys();
+    if (!this.mapOpen && !this.dead) this.physics.resume();
+    this.slashWait = SLASH_COOLDOWN; // the menu click must not slash
+  }
+
+  pauseGame() {
+    if (this.uiOpen || this.dead || this.mapOpen) return;
+    this.openUI('pause');
+  }
+
+  applyOptions() {
+    this.fps.setVisible(this.opts.fps);
+    this.ui.querySelector('[data-a=shake]').textContent = 'Screen Shake: ' + (this.opts.shake ? 'On' : 'Off');
+    this.ui.querySelector('[data-a=fps]').textContent = 'FPS Counter: ' + (this.opts.fps ? 'On' : 'Off');
+    try { localStorage.setItem(OPTIONS_KEY, JSON.stringify(this.opts)); } catch (e) { /* not saved */ }
+  }
+
+  uiAction(action) {
+    if (!this.uiOpen) return;
+    if (action === 'new' || action === 'continue') this.startRun(action === 'continue' ? this.savedRun : null);
+    else if (action === 'resume') this.closeUI();
+    else if (action === 'title') { // leave the run saved at the start of this room
+      this.savedRun = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}').run || null;
+      this.inTitle = true;
+      this.openUI('main');
+    } else if (action === 'shake' || action === 'fps') {
+      this.opts[action] = !this.opts[action];
+      this.applyOptions();
+    } else if (action === 'full') {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
+    } else this.openUI(action === 'back' ? this.home : action);
+  }
+
+  startRun(run) {
+    this.inTitle = false;
+    this.dead = false;
+    this.showMenu(null);
+    for (const item of this.threads) { item.active = false; item.r.setVisible(false); }
+    this.combo = 0;
+    this.loop = run ? run.loop || 0 : 0;
+    this.newRun();
+    if (run) {
+      this.room = run.room;
+      this.runHp = run.runHp || 0;
+      this.runDmg = run.runDmg || 0;
+      this.runTime = run.time || 0;
+      this.maxCombo = run.combo || 0;
+      this.mods = Object.assign(noMods(), run.mods);
+      this.showBuffs();
+      this.runThreads = run.threads || 0;
+      this.playerHp = Math.min(run.hp, this.maxHp());
+      this.loadRoom(run.type === 'altar' ? 'combat' : run.type || 'combat');
+    }
+    this.closeUI();
+  }
+
+  createMenus() {
+    const text = (x, y, color) => this.add.text(x, y, '', { font: '10px monospace', color })
+      .setOrigin(0.5).setDepth(12).setVisible(false);
+    const button = (y, color, onClick) => {
+      const r = this.add.rectangle(192, y, 230, 24, color).setDepth(11).setVisible(false)
+        .setInteractive({ useHandCursor: true }).setStrokeStyle(1, 0xffb83d);
+      r.on('pointerdown', p => { if (p.button === 0) onClick(); });
+      return { r, label: text(192, y, '#fff') };
+    };
+    this.shade = this.add.rectangle(192, 108, 384, 216, 0x0d0d1a, 0.96).setDepth(10).setVisible(false);
+    this.menuTitle = text(192, 30, '#d58cff').setFontSize(16);
+    this.menuInfo = text(192, 56, '#fff');
+    this.toSanctuary = button(115, 0x6b5b95, () => this.showMenu('sanctuary'));
+    this.buyHp = button(88, 0x8a3b4a, () => this.buy('hpLevel'));
+    this.buyDmg = button(120, 0x8a6a2a, () => this.buy('dmgLevel'));
+    this.restartButton = button(170, 0x2f7a62, () => this.restart());
+  }
+
+  showMenu(view) {
+    this.view = view;
+    const won = view === 'victory';
+    const death = view === 'death' || won, sanctuary = view === 'sanctuary';
+    const show = (b, on, str) => {
+      b.r.setVisible(on);
+      b.label.setVisible(on).setText(str);
+    };
+    this.shade.setVisible(view !== null);
+    this.menuTitle.setVisible(view !== null).setText(won ? 'WORLD 1 CLEARED!' : death ? 'UNRAVELED' : 'SANCTUARY');
+    const secs = Math.floor(this.runTime / 1000);
+    this.menuInfo.setVisible(view !== null).setText(won
+      ? 'Time ' + Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0') +
+        '   Max Combo x' + this.maxCombo + '\nThreads earned: ' + this.runThreads
+      : death
+      ? 'Threads this run: ' + this.runThreads : 'Threads: ' + this.currency);
+    const offer = (name, level, value) => name + ' ' + value + '  Lv' + level +
+      (level < MAX_LEVEL ? '  cost ' + upgradeCost(level) : '  MAX');
+    show(this.toSanctuary, death, won ? '[S] RETURN TO SANCTUARY' : '[S] SANCTUARY');
+    show(this.buyHp, sanctuary, offer('[1] Max HP', this.hpLevel, this.maxHp()));
+    show(this.buyDmg, sanctuary, offer('[2] Slash', this.dmgLevel, this.slashDamage()));
+    show(this.restartButton, view !== null, won ? '[R] LOOP AGAIN (WORLD 1+)' : '[R] RESTART CAMPAIGN');
+  }
+
+  buy(stat) {
+    const level = this[stat], cost = upgradeCost(level);
+    if (this.view !== 'sanctuary' || level >= MAX_LEVEL || this.currency < cost) return;
+    this[stat]++;
+    this.currency -= cost;
+    this.threadText.setText('Threads: ' + this.currency);
+    this.save();
+    this.showMenu('sanctuary');
+  }
+
+  victory() {
+    this.spool.setVisible(false);
+    for (const item of this.threads) { // bank anything still flying
+      if (!item.active) continue;
+      item.active = false;
+      item.r.setVisible(false);
+      this.addThreads(1);
+    }
+    this.dead = true; // freezes gameplay behind the overlay
+    this.physics.pause();
+    this.input.keyboard.resetKeys();
+    this.save();
+    this.showMenu('victory');
+  }
+
+  die() {
+    this.dead = true;
+    this.playerHp = 0;
+    this.physics.pause();
+    this.input.keyboard.resetKeys();
+    this.save();
+    this.showMenu('death');
+  }
+
+  restart() {
+    if (!this.dead) return;
+    this.loop = this.view === 'victory' ? this.loop + 1 : 0;
+    for (const item of this.threads) { // uncollected drops are lost on death
+      item.active = false;
+      item.r.setVisible(false);
+    }
+    this.dead = false;
+    this.showMenu(null);
+    this.physics.resume();
+    this.input.keyboard.resetKeys();
+    this.slashWait = SLASH_COOLDOWN;
+    this.newRun();
+  }
+
+  updateMenu() {
+    const k = this.keys;
+    if (just(k.S) && (this.view === 'death' || this.view === 'victory')) this.showMenu('sanctuary');
+    if (just(k.ONE)) this.buy('hpLevel');
+    if (just(k.TWO)) this.buy('dmgLevel');
+    if (just(k.R)) this.restart();
+  }
+
+  newRun() {
+    this.runDmg = this.runHp = this.runTime = this.maxCombo = 0; // per-run state
+    this.mods = noMods();
+    this.showBuffs();
+    this.playerHp = this.maxHp();
+    this.runThreads = 0;
+    this.room = 1;
+    this.combo = 0;
+    this.comboText.setText('');
+    this.loadRoom('combat');
+  }
+
+  stageOf(n) { return n <= 3 ? 1 : n <= 6 ? 2 : 3; }
+
+  // Two tiny textures, drawn once at start-up
+  makeTextures() {
+    const g = this.make.graphics({ add: false });
+    g.fillStyle(0x4a1f7a).fillRect(0, 6, 16, 2);
+    g.fillStyle(0xc77dff).fillTriangle(0, 7, 4, 0, 8, 7).fillTriangle(8, 7, 12, 1, 16, 7);
+    g.generateTexture('spikes', 16, 8).clear();
+    g.fillStyle(0x140a33, 0.85);
+    for (const [x, y, w] of [[10, 50, 44], [92, 24, 34], [160, 62, 56]]) {
+      g.fillTriangle(x, y + 30, x + w, y + 30, x + w / 2, y + 62); // floating rock
+      g.fillRect(x + 4, y + 18, w - 8, 12);
+      for (let k = 0; k < 3; k++) { // spires
+        const sx = x + 6 + k * (w - 18) / 2, h = k === 1 ? 24 : 14;
+        g.fillRect(sx, y + 18 - h, 6, h).fillTriangle(sx - 1, y + 18 - h, sx + 7, y + 18 - h, sx + 3, y + 8 - h);
+      }
+    }
+    g.generateTexture('towers', 256, 128).destroy(); // one-time helper, never used in play
+  }
+
+  loadRoom(type) {
+    this.roomType = type;
+    this.cleared = this.mapOpen = false;
+    this.map.setVisible(false);
+    this.portal.setVisible(false);
+
+    // Reset every pool before the next room is built
+    for (const t of this.targets) this.disable(t);
+    this.spool.setVisible(false);
+    for (const q of this.particles) { q.life = 0; q.r.setVisible(false); }
+    for (const n of this.needles) { n.active = false; n.img.setVisible(false); }
+    for (const item of this.threads) { // uncollected Threads are credited
+      if (!item.active) continue;
+      item.active = false;
+      item.r.setVisible(false);
+      this.addThreads(1);
+    }
+    for (const shot of this.pool) { shot.active = false; shot.r.setVisible(false); }
+    for (const g of this.ghosts) { g.life = 0; g.r.setVisible(false); }
+    this.rip.setVisible(false);
+    this.slash.setVisible(false);
+    this.ripLeft = this.slashLeft = this.dashLeft = this.buffer = 0;
+    this.swingLeft = this.hurtLeft = this.landLeft = this.wallLock = this.wallGrace = 0;
+    this.blocking = this.sliding = false;
+    this.resetMoves();
+    this.player.body.setAllowGravity(true);
+    this.player.body.reset(20, 188);
+    this.save();
+
+    this.generateRoom(type);
+    this.cameras.main.fadeIn(350, 8, 4, 20); // soft transition into the room
+
+    this.lastRemaining = -1;
+    this.safeX = 20; this.safeY = 188; this.safeWait = 0;
+    this.pedestals.forEach((ped, i) => {
+      const on = type === 'shop' || (type === 'altar' && i === 1);
+      ped.img.setVisible(on);
+      ped.label.setVisible(on).setText(type === 'altar' ? 'LOOM ALTAR\n[F] free buff'
+        : SHOP[i].name + '\n' + SHOP[i].cost + ' Threads [F]');
+    });
+    this.altarUsed = false;
+    const stage = this.stageOf(this.room);
+    const title = this.room === 1 || this.room === 4 || type === 'boss';
+    this.banner.setVisible(title).setText('STAGE ' + stage + ': ' + STAGES[stage - 1].toUpperCase());
+    this.bannerEnd = title ? this.time.now + 2800 : 0;
+    this.hpText.setText('HP: ' + this.playerHp);
+    this.save(); // Continue resumes from the start of this room
+  }
+
+  // Builds a long room: floor segments with pits, stepping-stone platforms, enemy spawn points
+  // Turns a 36x14 tile template into pooled colliders, spikes, spawns and props
+  generateRoom(type) {
+    const rand = Phaser.Math.Between, stage = this.stageOf(this.room);
+    const map = type === 'shop' || type === 'altar' ? TEMPLATES.ante : type === 'boss' ? TEMPLATES.arena
+      : (stage === 1 ? TEMPLATES.ramparts : TEMPLATES.crypts)[(this.room - 1) % 3];
+    let blocks = 0, spikes = 0;
+    const W = map[0].length * TILE, ledges = [];
+    this.worldW = W;
+    this.exitX = W - 24;
+    const spawns = [];
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < map[r].length; c++) {
+        const ch = map[r][c], x = c * TILE, top = TOP + r * TILE;
+        if (ch === 'S') spawns.push({ x: x + 8, y: 188, kind: 'skel' });
+        else if (ch === 'W') spawns.push({ x: x + 8, y: top - 14, kind: 'weaver' });
+        else if (ch === 'G') spawns.push({ x: x + 8, y: 188, kind: 'gargoyle' });
+        else if (ch === 'E') spawns.push({ x: 320, y: BOSS_Y, kind: 'boss', now: true });
+        if ((ch !== '#' && ch !== '=' && ch !== '^') || map[r][c - 1] === ch) continue; // start of a run only
+        let end = c;
+        while (end < map[r].length && map[r][end] === ch) end++;
+        const w = (end - c) * TILE, cx = x + w / 2;
+        if (ch === '^') {
+          if (spikes < SPIKES) this.spikes[spikes++].setSize(w, 8).setPosition(cx, 212).setVisible(true);
+          continue;
+        }
+        if (blocks >= BLOCKS) continue;
+        const b = this.blocks[blocks++], solid = ch === '#', h = solid ? 16 : 8;
+        if (!solid) ledges.push({ x: cx, top });
+        b.r.setSize(w, h).setPosition(cx, top + h / 2);
+        b.r.body.updateFromGameObject();
+        b.r.body.enable = true;
+        Object.assign(b.r.body.checkCollision, { down: solid, left: solid, right: solid });
+        b.tile.setSize(w, solid ? 16 : 10).setPosition(cx, top + (solid ? 8 : 5)).setVisible(true);
+      }
+    }
+    for (let i = blocks; i < BLOCKS; i++) {
+      this.blocks[i].r.body.enable = false;
+      this.blocks[i].tile.setVisible(false);
+    }
+    for (let i = spikes; i < SPIKES; i++) this.spikes[i].setVisible(false);
+    for (const sp of spawns) { // gargoyles sit on the nearest free ledge
+      if (sp.kind !== 'gargoyle') continue;
+      let best = null;
+      for (const l of ledges) if (!l.used && (!best || Math.abs(l.x - sp.x) < Math.abs(best.x - sp.x))) best = l;
+      if (!best) continue;
+      best.used = true;
+      sp.x = best.x;
+      sp.y = best.top - 12;
+    }
+    spawns.sort((a, b) => a.x - b.x);
+    this.spawnList = spawns;
+    this.spawnIdx = 0;
+
+    // Props stand only where the template has floor
+    const floorAt = x => x < W - 40 && map[12][Math.floor(x / TILE)] === '#';
+    const spots = type === 'boss' ? [72, 504] :

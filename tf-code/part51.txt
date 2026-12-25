@@ -1,0 +1,653 @@
+﻿ [88, 232, 392, 470, 640, 790, 960, 1060];
+    this.decor.forEach((d, i) => {
+      const x = spots[i];
+      d.setVisible(x !== undefined && floorAt(x) && type !== 'shop');
+      if (x !== undefined) d.setPosition(x, 201).setFlipX(Math.random() < 0.5);
+    });
+    if (type === 'boss') { // columns under the two side pillars
+      this.decor[0].setFrame('column');
+      this.decor[1].setFrame('column');
+    } else {
+      this.decor[0].setFrame('ruin');
+      this.decor[1].setFrame('window');
+    }
+    this.chains.forEach((chain, i) => {
+      const cx = 70 + i * (W - 140) / 4 + rand(-20, 20), end = rand(34, 70), lit = i < 2;
+      chain.setVisible(i < 4).setPosition(cx, end);
+      if (i >= this.bowls.length) return;
+      this.bowls[i].setPosition(cx, end - 4).setVisible(lit);
+      this.flames[i].setPosition(cx, end - 4).setVisible(lit);
+    });
+    this.cliffs[0].setPosition(13, rand(48, 90));
+    this.cliffs[1].setPosition(W - 13, rand(34, 70));
+    this.arch.setPosition(this.exitX, 202);
+    this.portal.setPosition(this.exitX, 181);
+    const tint = [0xffffff, 0xa9a0d8, 0xd59ad8][stage - 1];
+    this.bg.setTint(tint);
+    this.towers.setTint(tint);
+
+    const cam = this.cameras.main;
+    cam.setBounds(0, 0, W, 216);
+    this.physics.world.setBounds(0, 0, W, 300);
+    this.physics.world.setBoundsCollision(true, true, true, false); // open below for pits
+    cam.startFollow(this.player, true, 0.12, 0.12);
+    cam.setScroll(0, 0);
+  }
+
+  // Ranged enemy: keeps its distance and throws needles along the floor
+
+  // Skeletons have three temperaments and a few moods; no pathfinding, just cheap rules
+  // Is there floor or platform directly under this point?
+  groundAt(x, footY) {
+    for (const s of this.solids) {
+      const b = s.body;
+      if (b.enable && x > b.left && x < b.right && Math.abs(b.top - footY) < 6) return true;
+    }
+    return false;
+  }
+
+  // Skeleton FSM: patrol -> chase -> windup -> lunge -> recover
+  updateSkeleton(t, delta) {
+    const p = this.player, body = t.r.body;
+    const dx = p.x - t.r.x, dy = p.y - t.r.y, dist2 = dx * dx + dy * dy;
+    const toward = dx >= 0 ? 1 : -1, ground = body.blocked.down;
+    t.timer -= delta;
+    let vx = 0;
+
+    switch (t.state) {
+      case 'patrol':
+        if (dist2 < AGGRO * AGGRO) { t.state = 'chase'; return; }
+        if (body.blocked.left) t.dir = 1;
+        else if (body.blocked.right) t.dir = -1;
+        else if (Math.abs(t.r.x - t.homeX) > 60) t.dir = t.r.x > t.homeX ? -1 : 1;
+        if (ground && !this.groundAt(t.r.x + t.dir * 10, body.bottom)) t.dir = -t.dir;
+        vx = t.dir * 25;
+        break;
+      case 'chase':
+        if (dist2 > 170 * 170) { t.state = 'patrol'; t.homeX = t.r.x; return; }
+        t.dir = toward;
+        if (dist2 < MELEE * MELEE && t.rest <= 0) { t.state = 'windup'; t.windup = t.timer = WINDUP; }
+        else if (Math.abs(dx) > 14 && (!ground || this.groundAt(t.r.x + toward * 10, body.bottom))) vx = toward * 50;
+        break;
+      case 'windup':
+        t.windup = t.timer;
+        if (t.timer <= 0) { t.state = 'lunge'; t.windup = 0; t.timer = t.lunge = LUNGE_TIME; t.hitDone = false; }
+        break;
+      case 'lunge':
+        t.lunge = t.timer;
+        if (!ground || this.groundAt(t.r.x + t.dir * 10, body.bottom)) vx = t.dir * LUNGE_SPEED;
+        if (!t.hitDone && Math.abs(dx) < 22 && Math.abs(dy) < 26) {
+          t.hitDone = true;
+          this.hurtPlayer(t.damage, t.r.x);
+        }
+        if (t.timer <= 0) { t.state = 'recover'; t.lunge = 0; t.swing = 200; t.timer = 500; t.rest = 700; }
+        break;
+      default: // recover
+        if (t.timer <= 0) t.state = 'chase';
+    }
+    body.setVelocityX(vx);
+  }
+
+  // Weaver: stays at range, strafes, backs away, and aims needles at you
+  // Weaver FSM: hover (bob, drift away) -> charge -> fire
+  updateWeaver(t, delta) {
+    const p = this.player, body = t.r.body, dx = p.x - t.r.x, dy = p.y - t.r.y;
+    const targetY = t.homeY + Math.sin(this.time.now * 0.004 + t.homeX) * 4;
+    body.setVelocityY((targetY - t.r.y) * 8);
+    if (t.stun > 0) return; // knocked out of its rhythm for a moment
+    t.dir = dx >= 0 ? 1 : -1;
+    const close = dx * dx + dy * dy < 45 * 45;
+    body.setVelocityX(close && t.state === 'hover' ? -t.dir * 40 : 0);
+
+    t.timer -= delta;
+    if (t.state === 'hover') {
+      if (t.timer <= 500 && Math.abs(dx) < 240) { t.state = 'charge'; t.windup = Math.max(t.timer, 1); }
+      else if (t.timer < 500) t.timer = 500; // out of range: stay ready
+    } else {
+      t.windup = Math.max(t.timer, 1);
+      if (t.timer <= 0) {
+        this.fireNeedle(t);
+        t.state = 'hover';
+        t.timer = 2200;
+        t.windup = 0;
+        t.swing = 250;
+      }
+    }
+  }
+
+  // One needle, a pair or a spread of three, aimed at the player
+  fireNeedle(t) {
+    let n = null;
+    for (const o of this.needles) if (!o.active) { n = o; break; }
+    if (!n) return; // pool exhausted
+    const sx = t.r.x + t.dir * 12, sy = t.r.y - 4;
+    const a = Math.atan2(this.player.y - sy, this.player.x - sx);
+    n.active = true;
+    n.orb = false;
+    n.img.setTexture('foes', NEEDLE).setOrigin(0.5, 0.93).setFlipX(false);
+    n.damage = t.damage;
+    n.vx = Math.cos(a) * NEEDLE_SPEED;
+    n.vy = Math.sin(a) * NEEDLE_SPEED;
+    n.dir = n.vx >= 0 ? 1 : -1;
+    n.img.setPosition(sx, sy).setRotation(a - Math.PI).setVisible(true);
+  }
+
+  // Gargoyle FSM: perch (immune) -> wake -> dive -> land -> rise
+  // Gargoyle FSM: perch on a ledge -> wake -> hop down -> slide -> short rest -> slide again
+  updateGargoyle(t, delta) {
+    const p = this.player, body = t.r.body, dx = p.x - t.r.x, ground = body.blocked.down;
+    const toward = dx >= 0 ? 1 : -1;
+    t.timer -= delta;
+    if (t.flash > 0 && t.state === 'slide') { t.state = 'rest'; t.timer = 250; } // a hit stops the slide
+    let angle = 0;
+    switch (t.state) {
+      case 'perch':
+        body.setVelocityX(0);
+        t.dir = toward;
+        if (Math.abs(dx) < 130) { t.state = 'wake'; t.timer = 200; }
+        break;
+      case 'wake':
+        if (t.timer <= 0) {
+          t.state = 'hop';
+          t.timer = 250;
+          body.checkCollision.down = false; // fall through its own ledge
+          body.setVelocity(toward * 90, -90);
+        }
+        break;
+      case 'hop':
+        if (t.r.y > 170 || t.timer <= 0) body.checkCollision.down = true;
+        if (body.checkCollision.down && ground) { t.state = 'rest'; t.timer = 150; }
+        break;
+      case 'slide':
+        angle = -t.dir * 14;
+        if (ground && !this.groundAt(t.r.x + t.dir * 14, body.bottom)) { t.state = 'rest'; t.timer = 400; break; }
+        body.setVelocityX(t.dir * SLIDE_SPEED);
+        if (!t.hitDone && Math.abs(dx) < 16 && Math.abs(p.y - t.r.y) < 22) {
+          t.hitDone = true;
+          this.hurtPlayer(t.damage, t.r.x);
+          if (!t.active) return;
+        }
+        if (t.timer <= 0 || body.blocked.left || body.blocked.right) { t.state = 'rest'; t.timer = 450; }
+        break;
+      default: // rest: the moment to strike it
+        body.setVelocityX(0);
+        t.dir = toward;
+        if (t.timer <= 0 && ground && Math.abs(dx) < 220) { t.state = 'slide'; t.timer = 650; t.hitDone = false; }
+    }
+    t.img.setAngle(angle);
+  }
+
+  // Death effect: a tiny pooled particle burst
+  burst(x, y) {
+    let i = 0;
+    for (const q of this.particles) {
+      if (q.life > 0) continue;
+      const a = i * Math.PI / 4;
+      q.life = 300;
+      q.vx = Math.cos(a) * 70;
+      q.vy = Math.sin(a) * 70 - 20;
+      q.r.setPosition(x, y).setAlpha(1).setVisible(true);
+      if (++i === 8) return;
+    }
+  }
+
+  updateFoes(delta) {
+    for (const t of this.targets) {
+      if (!t.active) continue;
+      if (t.kind === 'boss') { this.drawBoss(t); continue; }
+      if (!(t.stop > 0)) {
+        t.anim += delta;
+        t.swing -= delta;
+      }
+      if (t.kind === 'skel') {
+        t.img.setFrame(t.windup > 0 ? SKEL_LUNGE : t.lunge > 0 ? SKEL_LUNGE + 1 : t.swing > 0 ? SKEL_LUNGE + 2
+          : t.r.body.velocity.x ? SKEL_WALK[0] + Math.floor(t.anim / 120) % SKEL_WALK[1] : 0);
+      } else if (t.kind !== 'gargoyle') {
+        t.img.setFrame(t.windup > 0 ? WEAVER_AIM : t.swing > 0 ? WEAVER_FIRE
+          : WEAVER_IDLE[0] + Math.floor(t.anim / 150) % WEAVER_IDLE[1]);
+        if (t.kind === 'boss') t.dir = Math.sign(this.player.x - t.r.x) || t.dir;
+      }
+      // the art faces left, so flip when facing right
+      t.img.setFlipX(t.dir > 0).setPosition(t.r.x, t.r.y + t.r.displayHeight / 2);
+      if (t.flash > 0) t.img.setTintFill(0xffffff);
+      else t.img.setTint(t.windup > 0 || t.state === 'wake' ? 0xff4444 : t.color);
+    }
+    for (const q of this.particles) {
+      if (q.life <= 0) continue;
+      q.life -= delta;
+      q.r.x += q.vx * delta / 1000;
+      q.r.y += q.vy * delta / 1000;
+      q.r.setAlpha(Math.max(0, q.life / 300)).setVisible(q.life > 0);
+    }
+    const px = this.player.x, py = this.player.y, dt = delta / 1000;
+    for (const n of this.needles) {
+      if (!n.active) continue;
+      if (n.orb) { // gentle homing for 2.5s
+        const want = Math.atan2(py - n.img.y, px - n.img.x);
+        n.a = Phaser.Math.Angle.RotateTo(n.a, want, ORB_TURN * dt);
+        n.vx = Math.cos(n.a) * ORB_SPEED;
+        n.vy = Math.sin(n.a) * ORB_SPEED;
+        n.dir = n.vx >= 0 ? 1 : -1;
+        n.life -= delta;
+      }
+      if (n.orb) n.img.setRotation(n.a - Math.PI); // head leads, trail follows
+      n.img.x += n.vx * dt;
+      n.img.y += n.vy * dt;
+      let gone = n.img.x < -10 || n.img.x > this.worldW + 10 || n.img.y > 205 || n.img.y < -20 || (n.orb && n.life <= 0);
+      if (!gone && this.dashLeft <= 0 && Math.abs(n.img.x - px) < 12 && Math.abs(n.img.y - py) < 16) {
+        gone = true;
+        this.hurtPlayer(n.damage, px - n.dir * 10);
+      }
+      if (gone) {
+        n.active = false;
+        n.img.setVisible(false);
+      }
+    }
+  }
+
+  fallInPit() {
+    this.player.body.reset(this.safeX, this.safeY);
+    this.player.body.setVelocity(0, 0);
+    this.wallLock = this.dashLeft = 0;
+    this.hurtPlayer(15);
+  }
+
+  attack() {
+    if (this.uiOpen || this.mapOpen || this.dead || this.blocking) return;
+    if (this.slashWait > 0) { // pressed early: chain it when this swing ends
+      if (this.swingLeft > 0) this.queued = true;
+      return;
+    }
+    this.step = this.chainLeft > 0 ? (this.step + 1) % ATTACKS.length : 0;
+    const a = ATTACKS[this.step];
+    this.queued = false;
+    this.slashLeft = a.time;
+    this.slashWait = this.swingLeft = a.cooldown;
+    this.chainLeft = a.cooldown + CHAIN_WINDOW; // 400ms after the swing ends
+    this.moveLeft = a.move;
+    this.slashDir = this.facing;
+    this.slashMask = 0;
+    if (this.step === 2) this.cameras.main.shake(100, this.shake3);
+  }
+
+  resetMoves() {
+    this.step = this.chainLeft = this.moveLeft = this.stop = this.fallSpeed = 0;
+    this.queued = false;
+    this.squashX = this.squashY = 1;
+    this.player.body.moves = true;
+  }
+
+
+  // Touch buttons drive the same keys as the keyboard
+  createTouchControls() {
+    for (const el of document.querySelectorAll('#pad button')) {
+      const name = el.dataset.key;
+      let down = false, since = 0;
+      const press = e => {
+        e.preventDefault();
+        if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId); // allow thumb sliding
+        if (down) return;
+        down = true;
+        since = e.timeStamp;
+        el.classList.add('on');
+        if (name === 'ATTACK') this.attack();
+        else this.keys[name].onDown(e);
+      };
+      const release = e => {
+        if (!down) return;
+        down = false;
+        el.classList.remove('on');
+        // hold very quick taps long enough for a frame to see them
+        if (name !== 'ATTACK') setTimeout(() => { if (!down) this.keys[name].onUp(e); },
+          Math.max(0, 50 - (e.timeStamp - since)));
+      };
+      el.addEventListener('pointerdown', press);
+      el.addEventListener('pointerenter', e => { if (e.buttons) press(e); });
+      for (const type of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(type, release);
+      el.addEventListener('contextmenu', e => e.preventDefault());
+    }
+  }
+
+  openMap() {
+    if (this.room === ROOMS) return this.newRun(); // end of the world loop
+    if (this.room + 1 === ROOMS) return this.travel('boss', ROOMS); // the boss room is fixed
+    if (this.room % 3 === 0 && this.roomType !== 'shop') { // heal room after every 3 rooms
+      this.playerHp = Math.min(this.maxHp(), this.playerHp + Math.round(this.maxHp() * HEAL_ROOM_RESTORE));
+      return this.travel('shop', this.room);
+    }
+    this.mapOpen = true;
+    this.physics.pause();
+    this.input.keyboard.resetKeys();
+    // three different buffs; each door rolls its own danger
+    const picks = Phaser.Utils.Array.Shuffle(BUFFS.slice()).slice(0, 3);
+    this.offers = picks.map(buff => {
+      const elite = Math.random() < ELITE_CHANCE;
+      return { buff, elite, value: buff.value[elite ? 1 : 0] };
+    });
+    this.mapTitle.setText('CHOOSE A DOOR  -  ROOM ' + (this.room + 1) + '/' + ROOMS);
+    this.nodes.forEach((n, i) => {
+      const { buff, elite, value } = this.offers[i];
+      n.dot.setFillStyle(0x170d30).setStrokeStyle(elite ? 3 : 1, elite ? 0xff2d45 : 0x8b7bb8);
+      n.tag.setText(elite ? 'DANGER: ELITE' : 'NORMAL').setColor(elite ? '#ff5566' : '#b9a6e8');
+      n.swirl.setTint(elite ? 0xff5566 : 0xffffff);
+      n.label.setText(buff.name);
+      n.info.setText(buff.text(value));
+    });
+    this.map.setAlpha(0).setVisible(true);
+  }
+
+  travel(type, room) {
+    this.room = room;
+    this.input.keyboard.resetKeys();
+    this.physics.resume();
+    this.slashWait = SLASH_COOLDOWN;
+    this.loadRoom(type);
+  }
+
+  // Buffs last until the run ends
+  applyBuff(id, v) {
+    const m = this.mods;
+    if (id === 'speed') m.speed = Math.min(1.6, m.speed + v / 100);
+    else if (id === 'jump') m.jump = Math.min(1.35, m.jump + v / 100);
+    else if (id === 'dash') m.dash = Math.max(0.4, m.dash - v / 100);
+    else if (id === 'cool') m.cool = Math.max(0.4, m.cool - v / 100);
+    else if (id === 'damage') this.runDmg += v;
+    else if (id === 'hp') { this.runHp += v; this.playerHp += v; }
+    else m[id] += v;
+    this.showBuffs();
+  }
+
+  showBuffs() {
+    if (!this.buffText) return;
+    const m = this.mods, pct = x => Math.round(Math.abs(x - 1) * 100);
+    this.buffText.setText([
+      m.speed > 1 && 'SPD+' + pct(m.speed), this.runDmg && 'DMG+' + this.runDmg, this.runHp && 'HP+' + this.runHp,
+      m.jump > 1 && 'JMP+' + pct(m.jump), m.dash < 1 && 'DSH-' + pct(m.dash), m.cool < 1 && 'CD-' + pct(m.cool),
+      m.thread && 'THR+' + m.thread, m.leech && 'LCH+' + m.leech
+    ].filter(Boolean).join(' '));
+  }
+
+  choose(i) {
+    if (!this.mapOpen) return;
+    const offer = this.offers[i];
+    this.applyBuff(offer.buff.id, offer.value);
+    this.travel(offer.elite ? 'elite' : 'combat', this.room + 1);
+  }
+
+  usePedestal(i) {
+    const ped = this.pedestals[i];
+    if (this.dead || this.mapOpen || !ped.img.visible) return;
+    const item = SHOP[i];
+    if (this.currency < item.cost || (i === 0 && this.playerHp >= this.maxHp())) return;
+    this.addThreads(-item.cost);
+    if (i === 0) this.playerHp = Math.min(this.maxHp(), this.playerHp + 40);
+    else if (i === 1) this.runDmg += 5;
+    else { this.runHp += 15; this.playerHp += 15; }
+    this.save();
+    this.cameras.main.shake(60, 0.003); // purchase feedback
+    this.showBuffs();
+    this.hpText.setText('HP: ' + this.playerHp);
+  }
+
+  updateRoom(time) {
+    if (this.spool.visible) {
+      this.spool.y = Math.min(186, this.spool.y + 1) + (this.spool.y >= 186 ? Math.sin(time * 0.008) : 0);
+      this.spool.setTint(time % 400 < 200 ? 0xffffff : 0xffe08a);
+      if (Math.abs(this.player.x - this.spool.x) < 14 && Math.abs(this.player.y - this.spool.y) < 24) this.victory();
+    }
+    this.towers.tilePositionX = this.cameras.main.scrollX * 0.5;
+    if (this.bannerEnd) {
+      const left = this.bannerEnd - time;
+      this.banner.setAlpha(Phaser.Math.Clamp(left / 500, 0, 1));
+      if (left <= 0) { this.bannerEnd = 0; this.banner.setVisible(false); }
+    }
+    if (just(this.keys.F)) {
+      for (let i = 0; i < this.pedestals.length; i++) {
+        if (Math.abs(this.player.x - this.pedestals[i].img.x) < 30) this.usePedestal(i);
+      }
+    }
+    if (!this.cleared) return;
+    this.portal.setFrame(FXF.exit[0] + Math.floor(time / 90) % FXF.exit[1]);
+    if (Math.abs(this.player.x - this.exitX) < 14 && this.player.y > 160) this.openMap();
+  }
+
+  freeEnemy() {
+    for (const t of this.targets) if (!t.active) return t;
+    return null;
+  }
+
+  updateTargets(delta) {
+    let alive = 0;
+    for (const t of this.targets) {
+      if (!t.active) continue;
+      if (t.r.y > 260) { this.disable(t); continue; } // fell into a pit
+      alive++;
+      if (t.stop > 0) { // hitstop
+        if ((t.stop -= delta) <= 0) t.r.body.moves = true;
+        continue;
+      }
+      t.flash -= delta;
+      t.stun -= delta;
+      t.rest -= delta;
+
+      if (t.boss) this.updateBoss(t, delta);
+      else if (t.kind === 'gargoyle') this.updateGargoyle(t, delta); // keeps flying when hit
+      else if (t.kind === 'weaver') this.updateWeaver(t, delta);
+      else if (t.stun <= 0) this.updateSkeleton(t, delta);
+
+      if (!t.active) continue; // player death clears enemies
+      const barY = t.r.y - t.r.displayHeight / 2 - 11;
+      t.back.setPosition(t.r.x - 10, barY);
+      t.fill.setPosition(t.r.x - 9, barY);
+    }
+    this.spawnFoes(alive);
+  }
+
+  // Activates the next planned spawn when the player gets close and a slot is free
+  // Activates the room's planned enemies from the pool
+  spawnFoes(alive) {
+    const list = this.spawnList;
+    while (this.spawnIdx < list.length) {
+      const next = list[this.spawnIdx];
+      if (!next.now && next.x > this.player.x + 260) break;
+      const t = this.freeEnemy();
+      if (!t) break;
+      const sp = list[this.spawnIdx++], def = FOE[sp.kind];
+      const elite = this.roomType === 'elite';
+      t.boss = sp.kind === 'boss';
+      t.kind = sp.kind;
+      t.max = Math.round(def.hp * (elite ? 2 : 1) * (1 + LOOP_HP * this.loop));
+      t.damage = def.damage * (elite ? 2 : 1);
+      t.color = elite ? 0xff8888 : def.color;
+      t.drop = 0; // 0 = random 2-4
+      t.scale = t.boss ? 1.7 : 1; // hitbox scale
+      this.enable(t, sp.x, sp.y);
+      if (t.boss) this.startBoss(t);
+      alive++;
+    }
+    if (alive === 0 && this.spawnIdx >= list.length && !this.cleared && this.roomType !== 'boss') {
+      this.cleared = true;
+      this.portal.setVisible(true);
+    }
+    const remaining = list.length - this.spawnIdx + alive;
+    if (remaining !== this.lastRemaining) {
+      this.lastRemaining = remaining;
+      const names = { combat: 'Combat', elite: 'Elite', shop: 'Heal Room', altar: 'Loom Altar', boss: 'Boss' };
+      this.waveText.setText('Stage ' + this.stageOf(this.room) + '  Room ' + this.room + '/' + ROOMS +
+        '  ' + names[this.roomType] + (remaining ? '  Foes ' + remaining : ''));
+    }
+  }
+
+  hit(t, dir, damage, knock) {
+    t.hp = Math.max(0, t.hp - damage);
+    t.fill.setScale(t.hp / t.max, 1);
+    if (t.boss) {
+      this.bossFill.setScale(t.hp / t.max, 1);
+      t.taken += damage; // too much melee pressure makes it break away
+    }
+    t.flash = 80;
+    if (!t.boss) { // the boss can't be staggered
+      t.stun = 200;
+      t.windup = t.lunge = 0;
+      if (t.kind === 'skel') { // only skeletons are knocked back
+        t.r.body.setVelocityX(dir * knock);
+        t.state = 'recover';
+        t.timer = 200;
+      } else if (t.kind === 'weaver') {
+        t.r.body.setVelocityX(0);
+        t.state = 'hover';
+        t.timer = Math.max(t.timer, 700);
+      }
+    }
+    this.comboLeft = COMBO_WINDOW;
+    this.comboText.setText('COMBO x' + ++this.combo);
+    this.maxCombo = Math.max(this.maxCombo, this.combo);
+    if (t.hp > 0) return;
+    if (t.boss) return this.startCollapse(t);
+    this.burst(t.r.x, t.r.y);
+    const drop = (t.drop || Phaser.Math.Between(2, 4)) * (this.roomType === 'elite' ? 2 : 1);
+    this.dropThreads(t.r.x, t.r.y, (this.combo > 20 ? drop * 2 : drop) + this.mods.thread);
+    if (this.mods.leech) {
+      this.playerHp = Math.min(this.maxHp(), this.playerHp + this.mods.leech);
+      this.hpText.setText('HP: ' + this.playerHp);
+    };
+    this.disable(t);
+  }
+
+  hurtPlayer(damage, fromX) {
+    if (this.dead || this.dashLeft > 0) return; // dash dodges attacks
+    // No fromX (laser) means the attack can't be blocked
+    if (this.blocking && fromX !== undefined && (fromX - this.player.x) * this.facing >= 0) {
+      this.cameras.main.shake(60, 0.002);
+      return;
+    }
+    this.playerHp -= damage;
+    this.hurtLeft = 250;
+    this.cameras.main.shake(100, 0.006);
+    if (this.playerHp <= 0) this.die();
+    this.hpText.setText('HP: ' + this.playerHp);
+  }
+
+  dropThreads(x, y, count) {
+    for (const item of this.threads) {
+      if (count === 0) return;
+      if (item.active) continue;
+      count--;
+      item.active = true;
+      item.age = 0;
+      item.vx = Math.random() * 100 - 50;
+      item.vy = -40 - Math.random() * 60;
+      item.r.setPosition(x, y).setVisible(true);
+    }
+    if (count > 0) this.addThreads(count); // pool full: credit directly
+  }
+
+  addThreads(n) {
+    this.currency += n;
+    if (n > 0) this.runThreads += n;
+    this.threadText.setText('Threads: ' + this.currency);
+  }
+
+  updateEffects(time, delta) {
+    if (this.ripLeft > 0) {
+      this.ripLeft -= delta;
+      this.rip.setFrame(FXF.rip[0] + Math.min(FXF.rip[1] - 1, Math.floor((450 - this.ripLeft) / 55)))
+        .setAlpha(Math.min(1, this.ripLeft / 150)).setVisible(this.ripLeft > 0);
+    }
+    this.flames.forEach((f, i) => f.setScale(1, 1 + 0.15 * Math.sin(time * 0.012 + i * 2)));
+    const dt = delta / 1000;
+    this.player.getBounds(this.boxA);
+    for (const item of this.threads) {
+      if (!item.active) continue;
+      const r = item.r;
+      item.age += delta;
+      r.setAlpha(0.7 + 0.3 * Math.sin(time * 0.01));
+      if (item.age < 200) { // pop out first
+        r.x += item.vx * dt;
+        r.y += item.vy * dt;
+        continue;
+      }
+      const dx = this.player.x - r.x, dy = this.player.y - r.y, d = Math.sqrt(dx * dx + dy * dy);
+      const step = Math.min(420, 80 + item.age * 0.4) * dt;
+      if (d <= step + 8) {
+        item.active = false;
+        r.setVisible(false);
+        this.addThreads(1);
+      } else {
+        r.x += dx / d * step;
+        r.y += dy / d * step;
+      }
+    }
+    for (const g of this.ghosts) {
+      if (g.life <= 0) continue;
+      g.life -= delta;
+      g.r.setAlpha(0.6 * Math.max(0, g.life / GHOST_LIFE)).setVisible(g.life > 0);
+    }
+  }
+
+  updateSlash(delta) {
+    const p = this.player, dir = this.slashDir, a = ATTACKS[this.step];
+    const active = this.slashLeft > 0;
+    this.slash.setVisible(active);
+    if (active) {
+      const [near, cy, w, h] = a.box;
+      this.slash.setPosition(p.x + dir * (near + w / 2), p.y + cy)
+        .setScale(dir * a.sx, a.sy).setAngle(dir * a.angle)
+        .setAlpha(Math.min(1, 0.3 + this.slashLeft / a.time));
+    }
+    if (this.stop > 0) return; // hitstop freezes the swing timers too
+    this.slashWait -= delta;
+    this.chainLeft -= delta;
+    if (active) {
+      const [near, cy, w, h] = a.box;
+      this.hitbox.setTo(dir > 0 ? p.x + near : p.x - near - w, p.y + cy - h / 2, w, h);
+      for (let i = 0; i < this.targets.length; i++) {
+        const t = this.targets[i], bit = 1 << i; // one hit per target per swing
+        if (t.active && !t.immune && t.hp > 0 && !(this.slashMask & bit) &&
+            overlaps(this.hitbox, t.r.getBounds(this.boxA))) {
+          this.slashMask |= bit;
+          this.hit(t, dir, Math.round(this.slashDamage() * a.power), a.knock);
+          this.stop = HITSTOP;
+          this.player.body.moves = false;
+          if (t.active) { // killed targets are already gone
+            t.stop = HITSTOP;
+            t.r.body.moves = false;
+          }
+        }
+      }
+      this.slashLeft -= delta;
+    }
+    if (this.queued && this.slashWait <= 0) this.attack();
+    if (this.combo > 0 && (this.comboLeft -= delta) <= 0) {
+      this.combo = 0;
+      this.comboText.setText('');
+    }
+  }
+
+
+  spawnShot(type, x, y, dir) {
+    const shot = this.pool.find(o => !o.active);
+    if (!shot) return;
+    this.setShot(shot, type, dir);
+    shot.r.setPosition(x, y).setVisible(true);
+  }
+
+  setShot(shot, type, dir) {
+    const def = SHOTS[type];
+    shot.active = true;
+    shot.type = type;
+    shot.def = def;
+    shot.dir = dir;
+    shot.life = def.life;
+    shot.mask = shot.stop = 0;
+    shot.first = FXF[def.fx][0];
+    shot.count = FXF[def.fx][1];
+    shot.r.setFrame(shot.first).setFlipX(dir < 0).setAlpha(1);
+  }
+
+  cast(slot) {
+    if (this.blocking || this.skillWait[slot] > 0) return;
+    this.skillWait[slot] = SKILL_COOLDOWN[slot] * this.mods.cool;
+    const now = this.time.now;
+    this.skillUsed[slot] = now;
+    if (now - this.skillUsed[1 - slot] <= FUSION_WINDOW &&
